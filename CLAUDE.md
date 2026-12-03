@@ -1,0 +1,48 @@
+# room-sync
+
+NestJS 11 monorepo: time-range room inventory (PostgreSQL `tstzrange` + `EXCLUDE`)
+and multi-channel booking sync (Redis + BullMQ). REST for channel intake, GraphQL for reads.
+Full rules: `docs/architecture.md`.
+
+## Commands
+
+```bash
+docker compose up -d          # postgres:16 + redis:7 for local development
+npm ci
+npm run lint                  # tsc --noEmit + eslint + prettier --check
+npm run build
+npm test                      # unit tests, no database
+npm run test:db               # needs postgres + redis (DATABASE_URL, REDIS_URL)
+```
+
+Dev scripts (`start:dev*`) read `.env`; prod scripts (`start:prod*`) set
+`NODE_ENV=production` and read only `.env.production`. Copy `.env.example` to `.env`.
+
+## Layout
+
+- `apps/<app>/src/components/<feature>/` — module + controller/resolver/processor + `dto/`
+- `libs/<domain>/src/` — `module`, `service` (rules), `repository` (all SQL), `errors`, `types`, `index.ts`
+- `migrations/NNN_name.sql` — raw SQL, applied in order by `room-sync-cli migrate`
+- `test/unit/`, `test/db/` — Jest; db specs run with `--runInBand`
+
+## Architecture rules
+
+- Apps are thin; business rules live in libs. Apps never import from another app.
+- Import libs only through their `index.ts` (`@app/<lib>`).
+- All SQL in repositories. No ORM.
+- Services throw domain errors; `libs/common` maps them to HTTP/GraphQL. No HTTP exceptions in libs.
+- App API DTOs in `components/<feature>/dto/`; cross-app types in `libs/contracts`.
+- Nest `Logger` only; no `console.log`. User-facing text from the `Message` enum.
+- Config is typed and validated in `libs/config`; missing values stop the app at startup.
+
+## Pitfalls
+
+- Lock the room row (`SELECT … FOR UPDATE`) before inserting a hold. Concurrent inserts
+  against the same `EXCLUDE` constraint can deadlock and wait `deadlock_timeout` (1 s).
+- Use a `SAVEPOINT` per room attempt inside an event transaction.
+- One BullMQ queue per property with concurrency 1; ordering depends on it.
+- Inventory pushes go through the outbox, written in the event's transaction. Never push
+  directly after commit.
+- The simulator compresses sale times by `speed`, but network and processing delays stay in real milliseconds.
+- `overrides` pins `ws ^8.23.1` and `@graphql-tools/utils ^12.1.0`; Apollo on Express 5
+  needs `@as-integrations/express5`.
