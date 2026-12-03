@@ -6,6 +6,14 @@ const DEFAULT_PORT = 3000;
 const DEFAULT_CHANNEL_PUSH_BASE_URL = 'http://localhost:4100';
 /** One type up at the same price (step 01 decision). */
 const DEFAULT_UPGRADE_STEPS = 1;
+const DEFAULT_HEALTH = {
+  minSilenceMinutes: 30,
+  silenceFactor: 3,
+  pushFailures: 3,
+  probeEverySeconds: 300,
+  probeFailures: 3,
+  missedGraceMinutes: 10,
+};
 
 /**
  * Turns raw environment values into a typed AppConfig.
@@ -67,6 +75,18 @@ export function validateConfig(raw: Record<string, unknown>): AppConfig {
     return parsed;
   };
 
+  const positiveInt = (name: string, fallback: number): number => {
+    const value = raw[name];
+    if (value === undefined || value === '') {
+      return fallback;
+    }
+    const parsed = Number(value);
+    if (!Number.isInteger(parsed) || parsed < 1) {
+      problems.push(`${name} must be a positive integer`);
+    }
+    return parsed;
+  };
+
   const config: AppConfig = {
     NODE_ENV: typeof raw.NODE_ENV === 'string' && raw.NODE_ENV ? raw.NODE_ENV : 'development',
     PORT: port('PORT'),
@@ -74,6 +94,21 @@ export function validateConfig(raw: Record<string, unknown>): AppConfig {
     REDIS_URL: urlWithScheme('REDIS_URL', ['redis', 'rediss']),
     CHANNEL_PUSH_BASE_URL: optionalHttpUrl('CHANNEL_PUSH_BASE_URL', DEFAULT_CHANNEL_PUSH_BASE_URL),
     UPGRADE_STEPS: nonNegativeInt('UPGRADE_STEPS', DEFAULT_UPGRADE_STEPS),
+    HEALTH_MIN_SILENCE_MINUTES: positiveInt(
+      'HEALTH_MIN_SILENCE_MINUTES',
+      DEFAULT_HEALTH.minSilenceMinutes,
+    ),
+    HEALTH_SILENCE_FACTOR: positiveInt('HEALTH_SILENCE_FACTOR', DEFAULT_HEALTH.silenceFactor),
+    HEALTH_PUSH_FAILURES: positiveInt('HEALTH_PUSH_FAILURES', DEFAULT_HEALTH.pushFailures),
+    HEALTH_PROBE_EVERY_SECONDS: positiveInt(
+      'HEALTH_PROBE_EVERY_SECONDS',
+      DEFAULT_HEALTH.probeEverySeconds,
+    ),
+    HEALTH_PROBE_FAILURES: positiveInt('HEALTH_PROBE_FAILURES', DEFAULT_HEALTH.probeFailures),
+    HEALTH_MISSED_GRACE_MINUTES: positiveInt(
+      'HEALTH_MISSED_GRACE_MINUTES',
+      DEFAULT_HEALTH.missedGraceMinutes,
+    ),
   };
 
   if (problems.length > 0) {

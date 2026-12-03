@@ -14,7 +14,28 @@ describe('validateConfig', () => {
       REDIS_URL: valid.REDIS_URL,
       CHANNEL_PUSH_BASE_URL: 'http://localhost:4100',
       UPGRADE_STEPS: 1,
+      HEALTH_MIN_SILENCE_MINUTES: 30,
+      HEALTH_SILENCE_FACTOR: 3,
+      HEALTH_PUSH_FAILURES: 3,
+      HEALTH_PROBE_EVERY_SECONDS: 300,
+      HEALTH_PROBE_FAILURES: 3,
+      HEALTH_MISSED_GRACE_MINUTES: 10,
     });
+  });
+
+  it('health thresholds are positive integers', () => {
+    expect(
+      validateConfig({ ...valid, HEALTH_MIN_SILENCE_MINUTES: '5' }).HEALTH_MIN_SILENCE_MINUTES,
+    ).toBe(5);
+    expect(() => validateConfig({ ...valid, HEALTH_PUSH_FAILURES: '0' })).toThrow(
+      'HEALTH_PUSH_FAILURES must be a positive integer',
+    );
+    expect(() => validateConfig({ ...valid, HEALTH_PROBE_FAILURES: '0' })).toThrow(
+      'HEALTH_PROBE_FAILURES must be a positive integer',
+    );
+    expect(() => validateConfig({ ...valid, HEALTH_SILENCE_FACTOR: '1.5' })).toThrow(
+      'HEALTH_SILENCE_FACTOR must be a positive integer',
+    );
   });
 
   it('takes UPGRADE_STEPS 0 or more and rejects anything else', () => {
