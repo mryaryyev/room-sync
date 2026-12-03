@@ -5,4 +5,9 @@ export enum Message {
   CONFLICT = 'The request conflicts with the current state',
   INVALID_INPUT = 'The request is not valid',
   UNAVAILABLE = 'The service cannot answer right now, try again',
+
+  // Inventory
+  ROOM_UNAVAILABLE = 'The room is not available for the requested time',
+  PRODUCT_NOT_FOUND = 'The product was not found',
+  INVALID_STAY_REQUEST = 'The requested date or time cannot be booked for this product',
 }

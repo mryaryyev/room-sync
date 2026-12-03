@@ -1,4 +1,4 @@
-import { ArgumentsHost } from '@nestjs/common';
+import { ArgumentsHost, Logger } from '@nestjs/common';
 import { GraphQLError } from 'graphql';
 import { DomainError, DomainErrorFilter, DomainErrorKind, Message } from '@app/common';
 
@@ -21,6 +21,10 @@ function httpHost() {
 
 describe('DomainErrorFilter', () => {
   const filter = new DomainErrorFilter();
+
+  beforeAll(() => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
 
   it('maps a domain error to an HTTP status and a public message', () => {
     const { host, status, json } = httpHost();
