@@ -8,11 +8,13 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "nest build room-sync-api && nest build room-sync-worker && nest build room-sync-cli",
+    "build": "nest build room-sync-api && nest build room-sync-worker && nest build room-sync-cli && nest build ota-simulator",
     "start:dev": "nest start room-sync-api --watch",
     "start:dev:worker": "nest start room-sync-worker --watch",
+    "start:dev:sim": "nest start ota-simulator",
     "start:prod": "NODE_ENV=production node dist/apps/room-sync-api/main",
     "start:prod:worker": "NODE_ENV=production node dist/apps/room-sync-worker/main",
+    "start:sim": "node dist/apps/ota-simulator/main",
     "cli": "node dist/apps/room-sync-cli/main",
     "cli:prod": "NODE_ENV=production node dist/apps/room-sync-cli/main",
     "lint": "tsc --noEmit -p tsconfig.json && eslint \"{apps,libs,test}/**/*.ts\" && prettier --check \"{apps,libs,test}/**/*.ts\"",

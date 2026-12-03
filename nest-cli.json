@@ -72,6 +72,33 @@
       "compilerOptions": {
         "tsConfigPath": "libs/inventory/tsconfig.lib.json"
       }
+    },
+    "ota-simulator": {
+      "type": "application",
+      "root": "apps/ota-simulator",
+      "entryFile": "main",
+      "sourceRoot": "apps/ota-simulator/src",
+      "compilerOptions": {
+        "tsConfigPath": "apps/ota-simulator/tsconfig.app.json"
+      }
+    },
+    "contracts": {
+      "type": "library",
+      "root": "libs/contracts",
+      "entryFile": "index",
+      "sourceRoot": "libs/contracts/src",
+      "compilerOptions": {
+        "tsConfigPath": "libs/contracts/tsconfig.lib.json"
+      }
+    },
+    "simulation": {
+      "type": "library",
+      "root": "libs/simulation",
+      "entryFile": "index",
+      "sourceRoot": "libs/simulation/src",
+      "compilerOptions": {
+        "tsConfigPath": "libs/simulation/tsconfig.lib.json"
+      }
     }
   }
 }
