@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { InventoryService } from '@app/inventory';
-import { Footprint } from './booking.types';
+import { Footprint, PushCause } from './booking.types';
 import { InventoryPushRepository } from './inventory-push.repository';
 import { PUSH_MAX_ATTEMPTS } from './push-queue';
 
@@ -24,14 +24,14 @@ export class InventoryPushService {
   async record(
     propertyId: string,
     footprints: Footprint[],
-    eventId: string,
+    cause: PushCause,
     tx: PoolClient,
   ): Promise<string[]> {
     const ids: string[] = [];
     for (const f of footprints) {
       const free = (await this.inventory.findFreeRooms(f.roomTypeId, f.start, f.occupiedEnd, tx))
         .length;
-      ids.push(...(await this.repository.insertForChannels(propertyId, f, free, eventId, tx)));
+      ids.push(...(await this.repository.insertForChannels(propertyId, f, free, cause, tx)));
     }
     return ids;
   }

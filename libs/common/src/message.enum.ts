@@ -19,6 +19,11 @@ export enum Message {
   PROPERTY_NOT_FOUND = 'The property was not found',
   INVALID_TIME_RANGE = 'The time range must start before it ends and be at most 31 days long',
 
+  // Operator actions (blocks)
+  ROOM_NOT_FOUND = 'The room was not found at this property',
+  INVALID_BLOCK_RANGE = 'A block needs local times YYYY-MM-DDTHH:MM, must end after it starts and after now, and be at most 31 days long',
+  BLOCK_NOT_FOUND = 'The block was not found or is already released',
+
   // Simulator
   SIMULATED_CHANNEL_DOWN = 'This simulated channel does not accept inventory updates',
 }

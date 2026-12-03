@@ -56,7 +56,7 @@ export class EventProcessorService {
       const pushIds = await this.pushes.record(
         event.propertyId,
         distinct([...before, ...after]),
-        eventId,
+        { eventId },
         tx,
       );
       return { result, pushIds };

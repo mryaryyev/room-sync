@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { Pool, PoolClient } from 'pg';
 import { PG_POOL, Queryable } from '@app/database';
-import { Footprint, PendingPush } from './booking.types';
+import { Footprint, PendingPush, PushCause } from './booking.types';
 
 /** SQL of the inventory push outbox (`inventory_push`). */
 @Injectable()
@@ -9,24 +9,32 @@ export class InventoryPushRepository {
   constructor(@Inject(PG_POOL) readonly pool: Pool) {}
 
   /**
-   * One row per channel of the property that has a push URL. Runs in the event's
-   * transaction: the update exists if and only if the change was committed.
+   * One row per channel of the property that has a push URL. Runs in the transaction of the
+   * change (event or operator action): the update exists if and only if the change was committed.
    */
   async insertForChannels(
     propertyId: string,
     f: Footprint,
     free: number,
-    eventId: string,
+    cause: PushCause,
     tx: PoolClient,
   ): Promise<string[]> {
     const { rows } = await tx.query<{ id: string }>(
-      `INSERT INTO inventory_push (channel_id, room_type_id, range, free, event_id)
-       SELECT c.id, $2, tstzrange($3, $4, '[)'), $5, $6
+      `INSERT INTO inventory_push (channel_id, room_type_id, range, free, event_id, operator_action_id)
+       SELECT c.id, $2, tstzrange($3, $4, '[)'), $5, $6, $7
          FROM channel c
         WHERE c.property_id = $1 AND c.push_url IS NOT NULL
         ORDER BY c.id
        RETURNING id`,
-      [propertyId, f.roomTypeId, f.start, f.occupiedEnd, free, eventId],
+      [
+        propertyId,
+        f.roomTypeId,
+        f.start,
+        f.occupiedEnd,
+        free,
+        'eventId' in cause ? cause.eventId : null,
+        'operatorActionId' in cause ? cause.operatorActionId : null,
+      ],
     );
     return rows.map((r) => r.id);
   }
