@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { AppConfig } from './config.types';
+import { AccessTokenEntry, AppConfig } from './config.types';
 
 /** Typed access to the validated settings. Values were checked at startup. */
 @Injectable()
@@ -57,5 +57,9 @@ export class AppConfigService {
 
   get healthMissedGraceMinutes(): number {
     return this.config.get('HEALTH_MISSED_GRACE_MINUTES', { infer: true });
+  }
+
+  get accessTokens(): AccessTokenEntry[] {
+    return this.config.get('ACCESS_TOKENS', { infer: true });
   }
 }

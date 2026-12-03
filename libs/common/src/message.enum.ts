@@ -24,6 +24,10 @@ export enum Message {
   INVALID_BLOCK_RANGE = 'A block needs local times YYYY-MM-DDTHH:MM, must end after it starts and after now, and be at most 31 days long',
   BLOCK_NOT_FOUND = 'The block was not found or is already released',
 
+  // Access
+  ACCESS_TOKEN_INVALID = 'The access token is not valid',
+  WRITE_ACCESS_REQUIRED = 'This action needs an access token with write scope',
+
   // Simulator
   SIMULATED_CHANNEL_DOWN = 'This simulated channel does not accept inventory updates',
 }

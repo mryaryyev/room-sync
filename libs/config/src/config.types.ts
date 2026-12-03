@@ -1,3 +1,10 @@
+/** One entry of ACCESS_TOKENS: only the SHA-256 of the token is configured, never the token. */
+export interface AccessTokenEntry {
+  name: string;
+  scope: 'read' | 'write';
+  sha256: string;
+}
+
 /** Validated settings every app reads. Field names match the environment variables. */
 export interface AppConfig {
   NODE_ENV: string;
@@ -20,4 +27,6 @@ export interface AppConfig {
   HEALTH_PROBE_FAILURES: number;
   /** A listed booking that has not reached us this many minutes after its sale raises an alert. */
   HEALTH_MISSED_GRACE_MINUTES: number;
+  /** Tokens for writes (GraphQL mutations, MCP write tools). Empty: nobody may write. */
+  ACCESS_TOKENS: AccessTokenEntry[];
 }

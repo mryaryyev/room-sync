@@ -1,5 +1,5 @@
 import { ConfigValidationError } from './config.errors';
-import { AppConfig } from './config.types';
+import { AccessTokenEntry, AppConfig } from './config.types';
 
 const DEFAULT_PORT = 3000;
 /** The channel simulator listens here by default (SIM_PUSH_PORT). */
@@ -87,6 +87,27 @@ export function validateConfig(raw: Record<string, unknown>): AppConfig {
     return parsed;
   };
 
+  /** 'name:scope:sha256,…' — scope read or write, sha256 of the token in hex. */
+  const accessTokens = (name: string): AccessTokenEntry[] => {
+    const value = raw[name];
+    if (value === undefined || String(value).trim() === '') {
+      return [];
+    }
+    const entries: AccessTokenEntry[] = [];
+    for (const item of String(value).split(',')) {
+      const m = /^([a-z0-9][a-z0-9_-]{0,39}):(read|write):([0-9a-f]{64})$/.exec(item.trim());
+      if (!m) {
+        problems.push(`${name} entries must look like name:read|write:<sha256 hex>`);
+        return [];
+      }
+      if (entries.some((e) => e.name === m[1])) {
+        problems.push(`${name} has the name ${m[1]} twice`);
+      }
+      entries.push({ name: m[1], scope: m[2] as 'read' | 'write', sha256: m[3] });
+    }
+    return entries;
+  };
+
   const config: AppConfig = {
     NODE_ENV: typeof raw.NODE_ENV === 'string' && raw.NODE_ENV ? raw.NODE_ENV : 'development',
     PORT: port('PORT'),
@@ -109,6 +130,7 @@ export function validateConfig(raw: Record<string, unknown>): AppConfig {
       'HEALTH_MISSED_GRACE_MINUTES',
       DEFAULT_HEALTH.missedGraceMinutes,
     ),
+    ACCESS_TOKENS: accessTokens('ACCESS_TOKENS'),
   };
 
   if (problems.length > 0) {

@@ -20,7 +20,28 @@ describe('validateConfig', () => {
       HEALTH_PROBE_EVERY_SECONDS: 300,
       HEALTH_PROBE_FAILURES: 3,
       HEALTH_MISSED_GRACE_MINUTES: 10,
+      ACCESS_TOKENS: [],
     });
+  });
+
+  it('access tokens: name, scope and the SHA-256 of the token, never the token', () => {
+    const hash = 'a'.repeat(64);
+    expect(
+      validateConfig({ ...valid, ACCESS_TOKENS: `owner:write:${hash}, demo:read:${hash}` })
+        .ACCESS_TOKENS,
+    ).toEqual([
+      { name: 'owner', scope: 'write', sha256: hash },
+      { name: 'demo', scope: 'read', sha256: hash },
+    ]);
+    expect(() => validateConfig({ ...valid, ACCESS_TOKENS: 'owner:write:secret' })).toThrow(
+      'ACCESS_TOKENS entries must look like name:read|write:<sha256 hex>',
+    );
+    expect(() => validateConfig({ ...valid, ACCESS_TOKENS: `owner:admin:${hash}` })).toThrow(
+      'ACCESS_TOKENS entries must look like',
+    );
+    expect(() =>
+      validateConfig({ ...valid, ACCESS_TOKENS: `owner:read:${hash},owner:write:${hash}` }),
+    ).toThrow('ACCESS_TOKENS has the name owner twice');
   });
 
   it('health thresholds are positive integers', () => {

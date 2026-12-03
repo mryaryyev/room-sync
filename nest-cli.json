@@ -135,6 +135,15 @@
       "compilerOptions": {
         "tsConfigPath": "libs/operator/tsconfig.lib.json"
       }
+    },
+    "access": {
+      "type": "library",
+      "root": "libs/access",
+      "entryFile": "index",
+      "sourceRoot": "libs/access/src",
+      "compilerOptions": {
+        "tsConfigPath": "libs/access/tsconfig.lib.json"
+      }
     }
   }
 }

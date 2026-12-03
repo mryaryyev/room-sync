@@ -8,6 +8,8 @@ const STATUS_BY_KIND: Record<DomainErrorKind, HttpStatus> = {
   [DomainErrorKind.CONFLICT]: HttpStatus.CONFLICT,
   [DomainErrorKind.INVALID_INPUT]: HttpStatus.BAD_REQUEST,
   [DomainErrorKind.UNAVAILABLE]: HttpStatus.SERVICE_UNAVAILABLE,
+  [DomainErrorKind.UNAUTHENTICATED]: HttpStatus.UNAUTHORIZED,
+  [DomainErrorKind.FORBIDDEN]: HttpStatus.FORBIDDEN,
 };
 
 export interface DomainErrorBody {
