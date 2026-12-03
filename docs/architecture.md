@@ -13,6 +13,8 @@ availability is pushed back to every channel.
  channels ───────────────► room-sync-api ──────────────────────► room-sync-worker
     ▲      dashboard ◄──────│  GraphQL (reads,                     │
     │      (WebSocket)      │  subscription)  ◄── Redis pub/sub ───┤ inventory changed
+    │      AI client ───────│  MCP /mcp (tools,                    │
+    │      (assistant)      │  confirmed writes)                   │
     │                       ▼                                      ▼
     │                   PostgreSQL ◄───────────────────────────────┘
     │                       │ outbox rows (same transaction as the event)
@@ -21,9 +23,9 @@ availability is pushed back to every channel.
 
 | App | Role |
 |---|---|
-| `apps/room-sync-api` | REST intake for channel events, GraphQL for reads and the live change subscription, health |
+| `apps/room-sync-api` | REST intake for channel events, GraphQL for reads, blocks and the live change subscription, MCP tools at `/mcp`, health |
 | `apps/room-sync-worker` | Consumes the per-property queues, applies events, signals the dashboard, sends inventory pushes from the outbox, probes the channels and checks channel health every minute |
-| `apps/room-sync-cli` | `migrate` and `seed` commands; built like the other apps, no `ts-node` in production |
+| `apps/room-sync-cli` | `migrate`, `seed` and `token` commands; built like the other apps, no `ts-node` in production |
 | `apps/ota-simulator` | Test tool: generates channel traffic, sends it to the API, receives inventory pushes |
 
 ## Layering
@@ -76,6 +78,8 @@ Rules:
 | `booking` | Channel event processing (store once, apply in order, version check), room assignment, inventory push to channels through an outbox, with retry |
 | `read-model` | Dashboard reads (room cards, timeline, conflicts) and the inventory-changed signal over Redis pub/sub |
 | `channel-health` | Channel probes, reconciliation of the listed bookings, and unreachable, missed-booking, silence and failing-push alerts |
+| `operator` | The owner's changes (room blocks): preview, write with an action log row and outbox updates, release; local-time ranges |
+| `access` | Bearer tokens with read or write scope; only SHA-256 hashes are configured |
 | `simulation` | Simulated channels: traffic plan, sender, channel views |
 | `contracts` | Event and payload types shared by the API, the worker and the simulator |
 

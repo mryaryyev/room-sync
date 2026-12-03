@@ -1,7 +1,8 @@
 # room-sync
 
 NestJS 11 monorepo: time-range room inventory (PostgreSQL `tstzrange` + `EXCLUDE`)
-and multi-channel booking sync (Redis + BullMQ). REST for channel intake, GraphQL for reads.
+and multi-channel booking sync (Redis + BullMQ). REST for channel intake, GraphQL for reads and
+room blocks, MCP (Streamable HTTP at `/mcp`) for AI tools.
 Full rules: `docs/architecture.md`.
 
 ## Commands
@@ -26,7 +27,7 @@ Dev scripts (`start:dev*`) read `.env`; prod scripts (`start:prod*`) set
 
 - `apps/<app>/src/components/<feature>/` — module + controller/resolver/processor + `dto/`
 - `libs/<domain>/src/` — `module`, `service` (rules), `repository` (all SQL), `errors`, `types`, `index.ts`
-- Libraries: `common`, `config`, `database`, `inventory`, `booking`, `channel-health`, `read-model`, `contracts`, `simulation`
+- Libraries: `common`, `config`, `database`, `inventory`, `booking`, `channel-health`, `read-model`, `operator`, `access`, `contracts`, `simulation`
 - `migrations/NNN_name.sql` — raw SQL, applied in order by `room-sync-cli migrate`; never edit an applied file, add a new one
 - `test/unit/`, `test/db/` — Jest; db specs run with `--runInBand`
 
@@ -72,3 +73,13 @@ Dev scripts (`start:dev*`) read `.env`; prod scripts (`start:prod*`) set
 - The simulator compresses sale times by `speed`, but network and processing delays stay in real milliseconds.
 - `overrides` pins `ws ^8.23.1` and `@graphql-tools/utils ^12.1.0`; Apollo on Express 5
   needs `@as-integrations/express5`.
+- MCP sessions live in memory (`McpSessionsService`): an elicitation answer must reach the session
+  that asked, so more than one API process needs sticky sessions.
+- MCP tools catch errors themselves (`McpToolsService.run`): the Nest exception filter does not see
+  them. Domain errors return their `publicMessage` as a tool error.
+- A write tool never asks when the preview already shows the room taken; the write itself is
+  still guarded by the room lock and `EXCLUDE` (outcome `REFUSED`).
+- Operator writes enqueue pushes from the API process (`PushQueueService`); delivery stays in the
+  worker. `inventory_push` has either `event_id` or `operator_action_id`.
+- Tests mock `AppConfigService.accessTokens` with `jest.spyOn(…prototype, 'accessTokens', 'get')`
+  and `PushQueueService.enqueue`, so no jobs are left in Redis.
