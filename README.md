@@ -2,7 +2,7 @@
 
 Time-range room inventory for small hotels and motels that sell the same room by the hour and overnight, with bookings coming in from several sales channels.
 
-Status: project skeleton. Domain tables and features are added step by step.
+Status: time-range inventory (rooms, products, holds). Booking intake and channel sync are added step by step.
 
 ## Layout
 
@@ -12,11 +12,13 @@ NestJS monorepo. All apps share one PostgreSQL and one Redis. Architecture rules
 apps/
   room-sync-api/      HTTP: REST for channel events, GraphQL for reads, GET /health
   room-sync-worker/   background process: queue processors and scheduled jobs (no HTTP port)
-  room-sync-cli/      one-shot commands (health now; migrate and seed later)
+  room-sync-cli/      one-shot commands: migrate, health
 libs/
   common/             Message enum, logging interceptor, domain error filter
   config/             typed, validated settings; apps stop at startup on missing values
-  database/           PostgreSQL pool, Redis client, health check
+  database/           PostgreSQL pool, Redis client, health check, migration runner
+  inventory/          rooms held per time range; overlaps rejected by an EXCLUDE constraint
+migrations/           raw SQL, applied in file order
 ```
 
 Each app registers its features in `src/components/components.module.ts`; each feature is a folder under `src/components/`. Libs are imported only through their `index.ts` (`@app/<lib>`).
@@ -36,6 +38,7 @@ Each app registers its features in `src/components/components.module.ts`; each f
 cp .env.example .env
 docker compose up -d
 npm ci
+npm run build && npm run cli -- migrate
 npm run start:dev          # API on :3000
 npm run start:dev:worker   # worker, in a second terminal
 curl localhost:3000/health # {"ok":true,"db":"up","redis":"up"}
@@ -62,7 +65,18 @@ Development scripts read `.env`. Production scripts (`start:prod*`, `cli:prod`) 
 | `npm test` | Unit tests, no services needed |
 | `npm run test:db` | Integration tests; needs `DATABASE_URL` and `REDIS_URL` |
 | `npm run start:prod` / `npm run start:prod:worker` | Run the built API / worker in production mode |
+| `npm run cli -- migrate` | Built CLI: apply pending migrations from `./migrations` (`cli:prod -- migrate` in production) |
 | `npm run cli -- health` | Built CLI: exit code 0 when PostgreSQL and Redis answer |
+
+## Inventory model
+
+A room is held for a time range (`tstzrange`), not for a day. The cleaning buffer is part of the held range, so the same room can be sold as a 4-hour stay in the afternoon and overnight in the evening, and the database keeps the buffer between them:
+
+```sql
+EXCLUDE USING gist (room_id WITH =, occupied WITH &&) WHERE (active)
+```
+
+Local times are converted to instants in PostgreSQL with the property's time zone. Cancelled holds stay as inactive rows for history. A hold first locks the room row (`FOR UPDATE`) so concurrent holds on one room queue instead of deadlocking in the exclusion index.
 
 ## Notes
 

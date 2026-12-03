@@ -9,6 +9,7 @@ Full rules: `docs/architecture.md`.
 ```bash
 docker compose up -d          # postgres:16 + redis:7 for local development
 npm ci
+npm run build && npm run cli -- migrate   # migrations run from ./migrations (cwd)
 npm run lint                  # tsc --noEmit + eslint + prettier --check
 npm run build
 npm test                      # unit tests, no database
@@ -22,7 +23,7 @@ Dev scripts (`start:dev*`) read `.env`; prod scripts (`start:prod*`) set
 
 - `apps/<app>/src/components/<feature>/` — module + controller/resolver/processor + `dto/`
 - `libs/<domain>/src/` — `module`, `service` (rules), `repository` (all SQL), `errors`, `types`, `index.ts`
-- `migrations/NNN_name.sql` — raw SQL, applied in order by `room-sync-cli migrate`
+- `migrations/NNN_name.sql` — raw SQL, applied in order by `room-sync-cli migrate`; never edit an applied file, add a new one
 - `test/unit/`, `test/db/` — Jest; db specs run with `--runInBand`
 
 ## Architecture rules
@@ -40,6 +41,8 @@ Dev scripts (`start:dev*`) read `.env`; prod scripts (`start:prod*`) set
 - Lock the room row (`SELECT … FOR UPDATE`) before inserting a hold. Concurrent inserts
   against the same `EXCLUDE` constraint can deadlock and wait `deadlock_timeout` (1 s).
 - Use a `SAVEPOINT` per room attempt inside an event transaction.
+- Repository methods take an optional `PoolClient`; pass it to stay in the caller's transaction.
+- Unit tests must not need env: `AppConfigModule.forRoot()` validates only when an app module is built.
 - One BullMQ queue per property with concurrency 1; ordering depends on it.
 - Inventory pushes go through the outbox, written in the event's transaction. Never push
   directly after commit.
