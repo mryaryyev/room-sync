@@ -43,6 +43,9 @@ Dev scripts (`start:dev*`) read `.env`; prod scripts (`start:prod*`) set
 - Lock the room row (`SELECT … FOR UPDATE`) before inserting a hold. Concurrent inserts
   against the same `EXCLUDE` constraint can deadlock and wait `deadlock_timeout` (1 s).
 - Use a `SAVEPOINT` per room attempt inside an event transaction (`withSavepoint`).
+- `stay.room_type_id` is the type that was sold; an upgrade shows only in
+  `assignment.reason = 'UPGRADE'`. Count upgrades from assignments, not from stays.
+- Tests switch the strategy with `jest.spyOn(config, 'upgradeSteps', 'get')`, not env.
 - The room-row lock matters once released holds pile up on a range: without it, concurrent
   holds deadlock (`inventory.db-spec`: "stays fast after many holds were released").
 - BullMQ jobs survive in Redis between test runs; `intake.db-spec` empties the queues first.

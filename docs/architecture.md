@@ -104,8 +104,8 @@ read only `.env.production`. Values are validated at startup in `libs/config`.
   (up to 5 s): `200` booked, `409` no room, `503` no decision in time. A retried
   rejected request gets `409` again.
 - **Mode B** channels sell first. The API answers as soon as the event is queued; if no
-  room is free the stay becomes `UNASSIGNED` and assignment tries an upgrade or opens a
-  conflict.
+  room of the type is free, assignment tries a type up (`UPGRADED`) or keeps the stay
+  without a room and opens a conflict (`CONFLICT`).
 
 ## Assignment (mode B)
 
