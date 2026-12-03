@@ -13,6 +13,7 @@ import {
   bullConnection,
   eventQueueName,
 } from '@app/booking';
+import { ChannelAlertKind, ChannelHealthService } from '@app/channel-health';
 import { Message } from '@app/common';
 import { validateConfig } from '@app/config';
 import { ChannelViewsService, DEFAULT_SCENARIO, generateEvents, sendAll } from '@app/simulation';
@@ -56,7 +57,7 @@ describe('Intake end to end: API → queue → worker → PostgreSQL', () => {
     baseUrl = `http://127.0.0.1:${(api.getHttpServer() as { address(): AddressInfo }).address().port}`;
     await api.get(DemoSeedService).seed();
     // No channel listens until a test says so (failed pushes would retry in the background).
-    await pool.query('UPDATE channel SET push_url = NULL');
+    await pool.query('UPDATE channel SET push_url = NULL, probe_url = NULL');
     // The worker reads the properties at startup, so it starts after the seed.
     worker = await NestFactory.createApplicationContext(WorkerModule, { logger: false });
   });
@@ -337,4 +338,167 @@ describe('Intake end to end: API → queue → worker → PostgreSQL', () => {
     expect(day.gap.channels).toBe(3);
     expect(day.received).toBe(day.gap.n);
   }, 90000);
+
+  it('channel health: a channel whose inventory endpoint is broken gets a PUSH_FAILING alert, visible in GraphQL', async () => {
+    const simulator = await NestFactory.create(SimulatorModule, { logger: false });
+    await simulator.listen(0);
+    const port = (simulator.getHttpServer() as { address(): AddressInfo }).address().port;
+    const views = simulator.get(ChannelViewsService);
+    views.failing.add('ota-b2');
+    await pool.query(
+      "UPDATE channel SET push_url = 'http://127.0.0.1:' || $1 || '/channels/' || code || '/inventory'",
+      [port],
+    );
+    try {
+      for (const [i, date] of ['2026-12-15', '2026-12-16', '2026-12-17'].entries()) {
+        await post('ota-b1', book(`f-${i}`, date)).expect(200);
+      }
+      // Every update finished: delivered, or all 5 attempts used (~3 s of backoff).
+      const unfinished = async () =>
+        (
+          await pool.query<{ n: number }>(
+            `SELECT count(*)::int AS n FROM inventory_push
+              WHERE delivered_at IS NULL AND attempts < 5`,
+          )
+        ).rows[0].n;
+      await waitFor(async () => (await pending()) === 0 && (await unfinished()) === 0, 30000);
+
+      const result = await worker.get(ChannelHealthService).check();
+      expect(result.opened.map((o) => [o.code, o.kind])).toEqual([
+        ['ota-b2', ChannelAlertKind.PUSH_FAILING],
+      ]);
+
+      const res = await request(baseUrl)
+        .post('/graphql')
+        .send({ query: '{ channelHealth { code ok alerts { kind detail } } }' })
+        .expect(200);
+      const channels = res.body.data.channelHealth as {
+        code: string;
+        ok: boolean;
+        alerts: { kind: string }[];
+      }[];
+      expect(channels.filter((c) => !c.ok).map((c) => c.code)).toEqual(['ota-b2']);
+      expect(channels.find((c) => c.code === 'ota-b2')?.alerts[0].kind).toBe('PUSH_FAILING');
+    } finally {
+      views.failing.clear();
+      await pool.query('UPDATE channel SET push_url = NULL');
+      await simulator.close();
+    }
+  }, 60000);
+
+  it('channel health: a channel whose booking list fails 3 probes in a row is UNREACHABLE; an empty list is healthy', async () => {
+    const simulator = await NestFactory.create(SimulatorModule, { logger: false });
+    await simulator.listen(0);
+    const port = (simulator.getHttpServer() as { address(): AddressInfo }).address().port;
+    const views = simulator.get(ChannelViewsService);
+    views.probeFailing.add('ota-b1');
+    views.recordSale('ota-a', 'sold-1');
+    await pool.query(
+      `UPDATE channel SET probe_url = 'http://127.0.0.1:' || $1 || '/channels/' || code || '/bookings'
+        WHERE code IN ('ota-a', 'ota-b1', 'ota-b2')`,
+      [port],
+    );
+    const health = worker.get(ChannelHealthService);
+    try {
+      for (let i = 0; i < 2; i++) {
+        await health.probe();
+      }
+      expect((await health.check()).opened.map((o) => o.kind)).not.toContain(
+        ChannelAlertKind.UNREACHABLE,
+      );
+      const third = await health.probe();
+      expect(third).toEqual([
+        { code: 'ota-a', ok: true, missing: [] }, // lists one booking, sold just now
+        { code: 'ota-b1', ok: false, missing: [] },
+        { code: 'ota-b2', ok: true, missing: [] }, // sold nothing: an empty list, still healthy
+      ]);
+      const result = await health.check();
+      expect(result.opened.filter((o) => o.kind === ChannelAlertKind.UNREACHABLE)).toEqual([
+        {
+          code: 'ota-b1',
+          kind: ChannelAlertKind.UNREACHABLE,
+          detail: '3 probes in a row failed (never answered)',
+        },
+      ]);
+
+      const res = await request(baseUrl)
+        .post('/graphql')
+        .send({ query: '{ channelHealth { code lastProbeOkAt alerts { kind } } }' })
+        .expect(200);
+      const channels = res.body.data.channelHealth as {
+        code: string;
+        lastProbeOkAt: string | null;
+        alerts: { kind: string }[];
+      }[];
+      const b1 = channels.find((c) => c.code === 'ota-b1');
+      expect(b1?.alerts.map((a) => a.kind)).toContain('UNREACHABLE');
+      expect(b1?.lastProbeOkAt).toBeNull();
+      expect(channels.find((c) => c.code === 'ota-b2')?.lastProbeOkAt).not.toBeNull();
+
+      views.probeFailing.clear();
+      await health.probe();
+      expect((await health.check()).resolved).toContainEqual({
+        code: 'ota-b1',
+        kind: ChannelAlertKind.UNREACHABLE,
+      });
+    } finally {
+      views.probeFailing.clear();
+      await pool.query('UPDATE channel SET probe_url = NULL');
+      await simulator.close();
+    }
+  }, 30000);
+
+  it('channel health: a booking the channel lists but whose event never reached us is MISSED_BOOKINGS, visible in GraphQL; its late arrival resolves it', async () => {
+    const simulator = await NestFactory.create(SimulatorModule, { logger: false });
+    await simulator.listen(0);
+    const port = (simulator.getHttpServer() as { address(): AddressInfo }).address().port;
+    const views = simulator.get(ChannelViewsService);
+    await pool.query(
+      `UPDATE channel SET probe_url = 'http://127.0.0.1:' || $1 || '/channels/' || code || '/bookings'
+        WHERE code IN ('ota-a', 'ota-b1', 'ota-b2')`,
+      [port],
+    );
+    const health = worker.get(ChannelHealthService);
+    const longAgo = new Date(Date.now() - 30 * 60_000);
+    try {
+      // ota-b1 sold two bookings half an hour ago; only the first reached us.
+      await post('ota-b1', book('m-1', '2026-12-20')).expect(200);
+      views.recordSale('ota-b1', 'm-1', longAgo);
+      views.recordSale('ota-b1', 'm-2', longAgo);
+
+      const probed = await health.probe();
+      expect(probed.find((p) => p.code === 'ota-b1')).toEqual({
+        code: 'ota-b1',
+        ok: true,
+        missing: ['m-2'],
+      });
+      const result = await health.check();
+      expect(result.opened.filter((o) => o.kind === ChannelAlertKind.MISSED_BOOKINGS)).toEqual([
+        {
+          code: 'ota-b1',
+          kind: ChannelAlertKind.MISSED_BOOKINGS,
+          detail: '1 listed bookings sold over 10 min ago never reached us (m-2)',
+        },
+      ]);
+      const res = await request(baseUrl)
+        .post('/graphql')
+        .send({ query: '{ channelHealth { code ok missingBookings } }' })
+        .expect(200);
+      expect(res.body.data.channelHealth).toContainEqual({
+        code: 'ota-b1',
+        ok: false,
+        missingBookings: ['m-2'],
+      });
+
+      await post('ota-b1', book('m-2', '2026-12-21')).expect(200);
+      await health.probe();
+      expect((await health.check()).resolved).toContainEqual({
+        code: 'ota-b1',
+        kind: ChannelAlertKind.MISSED_BOOKINGS,
+      });
+    } finally {
+      await pool.query('UPDATE channel SET probe_url = NULL');
+      await simulator.close();
+    }
+  }, 30000);
 });
