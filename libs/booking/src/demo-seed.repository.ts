@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { Pool, PoolClient } from 'pg';
-import { inventoryPushPath } from '@app/contracts';
+import { channelBookingsPath, inventoryPushPath } from '@app/contracts';
 import { PG_POOL } from '@app/database';
 import { DemoProperty } from './demo-property';
 
@@ -14,7 +14,10 @@ export class DemoSeedRepository {
     return (rowCount ?? 0) > 0;
   }
 
-  /** `pushBaseUrl`: channels receive inventory updates at `<pushBaseUrl>/channels/<code>/inventory`. */
+  /**
+   * `pushBaseUrl`: channels receive inventory updates at `<pushBaseUrl>/channels/<code>/inventory`
+   * and list their recent bookings (the health probe) at `<pushBaseUrl>/channels/<code>/bookings`.
+   */
   async insert(p: DemoProperty, pushBaseUrl: string, tx: PoolClient): Promise<string> {
     const one = async (sql: string, params: unknown[]): Promise<string> =>
       (await tx.query<{ id: string }>(sql, params)).rows[0].id;
@@ -53,8 +56,14 @@ export class DemoSeedRepository {
     );
     for (const c of p.channels) {
       await tx.query(
-        'INSERT INTO channel (property_id, code, mode, push_url) VALUES ($1, $2, $3, $4)',
-        [propertyId, c.code, c.mode, pushBaseUrl + inventoryPushPath(c.code)],
+        'INSERT INTO channel (property_id, code, mode, push_url, probe_url) VALUES ($1, $2, $3, $4, $5)',
+        [
+          propertyId,
+          c.code,
+          c.mode,
+          pushBaseUrl + inventoryPushPath(c.code),
+          pushBaseUrl + channelBookingsPath(c.code),
+        ],
       );
     }
     return propertyId;

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { InventoryUpdate } from '@app/contracts';
+import { ChannelBookingEntry, InventoryUpdate } from '@app/contracts';
 import { ChannelView } from './channel-view';
 import { Rng } from './rng';
 
@@ -12,10 +12,17 @@ export class ChannelViewsService {
   private readonly views = new Map<string, ChannelView>();
   private rng = new Rng(1);
   received = 0;
+  /** Channels whose inventory endpoint is broken (answers 500), to exercise health alerts. */
+  readonly failing = new Set<string>();
+  /** Channels whose booking list (the health probe) is broken (answers 500). */
+  readonly probeFailing = new Set<string>();
+  /** Bookings each channel sold, oldest first (what its booking list shows). */
+  private readonly sold = new Map<string, ChannelBookingEntry[]>();
 
   /** Same seed, same lags. */
   reset(seed: number): void {
     this.views.clear();
+    this.sold.clear();
     this.rng = new Rng(seed);
     this.received = 0;
   }
@@ -27,6 +34,18 @@ export class ChannelViewsService {
       this.views.set(channel, v);
     }
     return v;
+  }
+
+  /** A booking the channel sold; it shows in the channel's booking list. */
+  recordSale(channel: string, externalId: string, soldAt = new Date()): void {
+    const list = this.sold.get(channel) ?? [];
+    list.push({ externalId, soldAt: soldAt.toISOString() });
+    this.sold.set(channel, list);
+  }
+
+  /** The channel's latest bookings, newest first; empty when it sold nothing. */
+  recentBookings(channel: string, limit = 50): ChannelBookingEntry[] {
+    return (this.sold.get(channel) ?? []).slice(-limit).reverse();
   }
 
   receive(channel: string, update: InventoryUpdate): void {

@@ -14,4 +14,7 @@ export enum Message {
   // Booking intake
   CHANNEL_NOT_FOUND = 'The sales channel is not known',
   DECISION_PENDING = 'The booking is stored but not decided yet, send it again',
+
+  // Simulator
+  SIMULATED_CHANNEL_DOWN = 'This simulated channel does not accept inventory updates',
 }

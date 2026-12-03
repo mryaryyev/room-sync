@@ -1,4 +1,13 @@
-import { Body, Controller, HttpCode, HttpStatus, Param, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  InternalServerErrorException,
+  Param,
+  Post,
+} from '@nestjs/common';
+import { Message } from '@app/common';
 import { ChannelViewsService } from '@app/simulation';
 import { InventoryUpdateDto } from './dto/inventory-update.dto';
 
@@ -10,6 +19,9 @@ export class InventoryPushController {
   @Post()
   @HttpCode(HttpStatus.OK)
   receive(@Param('code') code: string, @Body() update: InventoryUpdateDto): void {
+    if (this.views.failing.has(code)) {
+      throw new InternalServerErrorException(Message.SIMULATED_CHANNEL_DOWN);
+    }
     this.views.receive(code, update);
   }
 }

@@ -145,6 +145,28 @@ describe('OTA simulator: sender', () => {
     }
   });
 
+  it('a channel whose events are dropped still sells and lists mode B bookings, but sends nothing', async () => {
+    const api = await fakeApi(false);
+    try {
+      const plan = [
+        ev('ota-b1', ChannelMode.B, 'b-1', 1, ChannelEventType.BOOK, 0),
+        ev('ota-b2', ChannelMode.B, 'b-2', 1, ChannelEventType.BOOK, 0),
+      ];
+      const sold: string[] = [];
+      const report = await sendAll(plan, {
+        baseUrl: api.url,
+        speed: 1,
+        dropEventsOf: new Set(['ota-b1']),
+        onSold: (channel, id) => sold.push(`${channel}/${id}`),
+      });
+      expect(sold).toEqual(['ota-b1/b-1', 'ota-b2/b-2']);
+      expect(api.received.map((r) => r.line)).toEqual(['/channels/ota-b2/events b-2 v1']);
+      expect(report.byResult.SKIPPED).toBe(1);
+    } finally {
+      api.server.close();
+    }
+  });
+
   it('gives up after the retries when the API cannot be reached; mode B still counts as sold', async () => {
     const plan = [ev('ota-b1', ChannelMode.B, 'b-1', 1, ChannelEventType.BOOK, 0)];
     const report = await sendAll(plan, {

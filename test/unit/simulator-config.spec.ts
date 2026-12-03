@@ -11,6 +11,9 @@ describe('validateSimulatorConfig', () => {
       SIM_SYNC: 'on',
       SIM_PUSH_PORT: 4100,
       SIM_MODE_B_KEEP_FREE: 0,
+      SIM_PUSH_FAIL_CHANNEL: '',
+      SIM_PROBE_FAIL_CHANNEL: '',
+      SIM_DROP_EVENTS_CHANNEL: '',
     });
   });
 
