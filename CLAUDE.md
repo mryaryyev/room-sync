@@ -14,6 +14,7 @@ npm run lint                  # tsc --noEmit + eslint + prettier --check
 npm run build
 npm test                      # unit tests, no database
 npm run test:db               # needs postgres + redis (DATABASE_URL, REDIS_URL)
+npm run start:dev:sim         # OTA simulator → SIM_TARGET_URL (default http://localhost:3000)
 ```
 
 Dev scripts (`start:dev*`) read `.env`; prod scripts (`start:prod*`) set
