@@ -75,6 +75,7 @@ The simulator needs no database. Its settings, all optional:
 | `SIM_SPEED` | `7200` | Simulated ms per real ms (one day ≈ 12 s) |
 | `SIM_SYNC` | `on` | `off`: channels ignore inventory updates (baseline for measuring) |
 | `SIM_PUSH_PORT` | `4100` | Port where the channels receive inventory updates |
+| `SIM_MODE_B_KEEP_FREE` | `0` | Last room protection: mode B channels stop selling a type when their view shows this many rooms or fewer free |
 
 Development scripts read `.env`. Production scripts (`start:prod*`, `cli:prod`) set `NODE_ENV=production` and read only `.env.production`. Real environment variables win over the file. A missing or invalid value stops the app at startup with a list of every problem.
 
@@ -91,6 +92,7 @@ Development scripts read `.env`. Production scripts (`start:prod*`, `cli:prod`) 
 | `npm run cli -- seed` | Built CLI: create the demo property on an empty database (skips otherwise) |
 | `npm run cli -- health` | Built CLI: exit code 0 when PostgreSQL and Redis answer |
 | `npm run start:dev:sim` / `npm run start:sim` | Run the simulator (dev / built) |
+| `npm run measure` | Compare strategies on simulated traffic (after `npm run build`; ~30 min); writes `docs/measurements.md` |
 
 ## Inventory model
 
@@ -160,6 +162,10 @@ There is no real sales channel to connect to, so `ota-simulator` produces the tr
 - Two clocks: sale times are compressed by `SIM_SPEED`, network and notification delays stay in real milliseconds. Compressing the delays too would make races between channels disappear.
 
 The default scenario is 676 messages over 14 days and takes about 3 minutes.
+
+## Measurements
+
+`npm run measure` replays the same simulated traffic against three strategies: no reassignment (`UPGRADE_STEPS=0`), reassignment (`UPGRADE_STEPS=1`) and reassignment with last room protection. Each run starts the built API and worker as separate processes with the strategy's settings, so the measured system is the one that ships. It also compares channel sync on and off at two replay speeds. Results: [docs/measurements.md](docs/measurements.md). The traffic is simulated and deliberately busy; the differences between strategies matter more than the absolute rates.
 
 ## Notes
 
