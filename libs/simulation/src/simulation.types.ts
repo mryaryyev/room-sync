@@ -1,0 +1,65 @@
+import { ChannelEvent, ChannelMode, IntakeResult } from '@app/contracts';
+
+export interface ChannelConfig {
+  code: string;
+  mode: ChannelMode;
+  /** Share of demand that goes to this channel. */
+  weight: number;
+}
+
+export interface ScenarioConfig {
+  seed: number;
+  /** First local date of the simulated period. */
+  startDate: string;
+  days: number;
+  /** Bookings created per simulated day, all channels together. */
+  bookingsPerDay: number;
+  /**
+   * Simulated ms per wall-clock ms. Only sale times are compressed; network and processing
+   * delays (notifyDelayMs, retries) stay in real ms. 7200 = one simulated day in 12 s.
+   */
+  speed: number;
+  channels: ChannelConfig[];
+  roomTypes: { name: string; weight: number }[];
+  hourlyShare: number;
+  /** Mode B: delay between the sale and the notification, real ms. */
+  notifyDelayMs: { min: number; max: number };
+  duplicateRate: number;
+  reorderRate: number;
+  cancelRate: number;
+  modifyRate: number;
+}
+
+/** One message a channel will send. */
+export interface PlannedEvent {
+  channel: string;
+  mode: ChannelMode;
+  /** Simulated ms from the start when the channel creates (sells) this version. */
+  at: number;
+  /** Real ms between creating it and it reaching us (mode B notice, retry, reordering). */
+  delayMs: number;
+  event: ChannelEvent;
+  /** True for a retry of an already planned message. */
+  duplicate: boolean;
+}
+
+export interface SendOptions {
+  baseUrl: string;
+  /** Must be the speed the plan was generated with (ScenarioConfig.speed). */
+  speed: number;
+  /** Retries after a network error or 5xx, like a real channel would. */
+  maxRetries?: number;
+  retryDelayMs?: number;
+}
+
+export type SendOutcome = IntakeResult | 'ERROR' | 'SKIPPED';
+
+export interface SendReport {
+  sent: number;
+  byResult: Record<SendOutcome, number>;
+  /** Bookings the channels consider sold (mode B: all; mode A: only accepted). */
+  sold: number;
+  /** Mode A bookings refused before the sale. */
+  refused: number;
+  retries: number;
+}

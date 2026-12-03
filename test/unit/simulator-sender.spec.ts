@@ -1,0 +1,136 @@
+import { AddressInfo } from 'node:net';
+import { Server, createServer } from 'node:http';
+import { BookingProduct, ChannelEvent, ChannelEventType, ChannelMode } from '@app/contracts';
+import { PlannedEvent, arrivalTime, creationTime, sendAll } from '@app/simulation';
+
+interface FakeApi {
+  server: Server;
+  url: string;
+  /** "path externalId vN" and the wall-clock ms after `started` when it arrived. */
+  received: { line: string; atMs: number }[];
+  started: number;
+}
+
+/** A fake intake: rejects mode A bookings whose id ends in an odd digit; can fail the first call. */
+function fakeApi(failFirst: boolean): Promise<FakeApi> {
+  const api = { received: [], started: Date.now() } as unknown as FakeApi;
+  let failed = !failFirst;
+  api.server = createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      const e = JSON.parse(body) as ChannelEvent;
+      if (!failed) {
+        failed = true;
+        res.writeHead(503).end();
+        return;
+      }
+      api.received.push({
+        line: `${req.url} ${e.externalId} v${e.version}`,
+        atMs: Date.now() - api.started,
+      });
+      const reject =
+        req.url!.includes('ota-a') &&
+        e.type === ChannelEventType.BOOK &&
+        /[13579]$/.test(e.externalId);
+      res.writeHead(reject ? 409 : 200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ result: reject ? 'REJECTED' : 'ACCEPTED' }));
+    });
+  });
+  return new Promise((resolve) =>
+    api.server.listen(0, () => {
+      api.url = `http://127.0.0.1:${(api.server.address() as AddressInfo).port}`;
+      resolve(api);
+    }),
+  );
+}
+
+const ev = (
+  channel: string,
+  mode: ChannelMode,
+  externalId: string,
+  version: number,
+  type: ChannelEventType,
+  at: number,
+  delayMs = 0,
+): PlannedEvent => ({
+  channel,
+  mode,
+  at,
+  delayMs,
+  duplicate: false,
+  event: {
+    externalId,
+    version,
+    type,
+    occurredAt: new Date(at).toISOString(),
+    booking:
+      type === ChannelEventType.CANCEL
+        ? undefined
+        : {
+            roomType: 'Standard',
+            product: BookingProduct.OVERNIGHT,
+            date: '2026-12-07',
+            nights: 1,
+          },
+  },
+});
+
+describe('OTA simulator: clock', () => {
+  it('compresses the sale moment by speed but keeps the notification delay in real ms', () => {
+    const p = ev('ota-b1', ChannelMode.B, 'b-1', 1, ChannelEventType.BOOK, 7200 * 100, 300);
+    expect(creationTime(p, 7200)).toBe(100);
+    expect(arrivalTime(p, 7200)).toBe(400); // not 100 + 300 / 7200
+  });
+});
+
+describe('OTA simulator: sender', () => {
+  it('mode A sells only accepted bookings and stops after a refusal; mode B sells first; 5xx is retried', async () => {
+    const api = await fakeApi(true);
+    try {
+      const plan = [
+        ev('ota-a', ChannelMode.A, 'a-2', 1, ChannelEventType.BOOK, 0),
+        ev('ota-a', ChannelMode.A, 'a-1', 1, ChannelEventType.BOOK, 10),
+        ev('ota-a', ChannelMode.A, 'a-1', 2, ChannelEventType.CANCEL, 200), // a-1 was refused
+        ev('ota-b1', ChannelMode.B, 'b-1', 1, ChannelEventType.BOOK, 30),
+      ];
+      const report = await sendAll(plan, { baseUrl: api.url, speed: 1, retryDelayMs: 10 });
+
+      expect(report.retries).toBe(1);
+      expect(report.refused).toBe(1);
+      expect(report.sold).toBe(2); // a-2 (accepted) + b-1 (mode B)
+      expect(report.byResult).toMatchObject({ ACCEPTED: 2, REJECTED: 1, SKIPPED: 1, ERROR: 0 });
+      expect(api.received.some((r) => r.line.includes('a-1 v2'))).toBe(false);
+    } finally {
+      api.server.close();
+    }
+  });
+
+  it('a mode B notice arrives after its real delay, even at a high speed', async () => {
+    const api = await fakeApi(false);
+    try {
+      // Sold at simulated 100 s = 14 ms wall clock at speed 7200; notice 300 ms later.
+      const plan = [ev('ota-b1', ChannelMode.B, 'b-1', 1, ChannelEventType.BOOK, 100_000, 300)];
+      api.started = Date.now();
+      const report = await sendAll(plan, { baseUrl: api.url, speed: 7200 });
+
+      expect(report.sold).toBe(1);
+      expect(api.received).toHaveLength(1);
+      expect(api.received[0].atMs).toBeGreaterThanOrEqual(300);
+    } finally {
+      api.server.close();
+    }
+  });
+
+  it('gives up after the retries when the API cannot be reached; mode B still counts as sold', async () => {
+    const plan = [ev('ota-b1', ChannelMode.B, 'b-1', 1, ChannelEventType.BOOK, 0)];
+    const report = await sendAll(plan, {
+      baseUrl: 'http://127.0.0.1:9',
+      speed: 1,
+      retryDelayMs: 1,
+    });
+    expect(report.byResult.ERROR).toBe(1);
+    expect(report.retries).toBe(3);
+    expect(report.sold).toBe(1);
+  });
+});

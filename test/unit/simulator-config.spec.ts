@@ -1,0 +1,37 @@
+import { ConfigValidationError, validateSimulatorConfig } from '@app/config';
+
+describe('validateSimulatorConfig', () => {
+  it('needs nothing: every value has a default, no database settings', () => {
+    expect(validateSimulatorConfig({})).toEqual({
+      SIM_TARGET_URL: 'http://localhost:3000',
+      SIM_SEED: 42,
+      SIM_DAYS: 14,
+      SIM_BOOKINGS_PER_DAY: 40,
+      SIM_SPEED: 7200,
+    });
+  });
+
+  it('parses given values and trims a trailing slash from the URL', () => {
+    const cfg = validateSimulatorConfig({
+      SIM_TARGET_URL: 'http://api:3000/',
+      SIM_SEED: '7',
+      SIM_SPEED: '600',
+    });
+    expect(cfg).toMatchObject({ SIM_TARGET_URL: 'http://api:3000', SIM_SEED: 7, SIM_SPEED: 600 });
+  });
+
+  it('lists every invalid value in one error', () => {
+    let error: unknown;
+    try {
+      validateSimulatorConfig({ SIM_TARGET_URL: 'api:3000', SIM_DAYS: '0', SIM_SPEED: '1.5' });
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(ConfigValidationError);
+    expect((error as ConfigValidationError).problems).toEqual([
+      'SIM_TARGET_URL must start with http:// or https://',
+      'SIM_DAYS must be a positive integer',
+      'SIM_SPEED must be a positive integer',
+    ]);
+  });
+});
