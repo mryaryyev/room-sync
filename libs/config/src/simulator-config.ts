@@ -16,6 +16,12 @@ export interface SimulatorConfig {
   SIM_PUSH_PORT: number;
   /** Last room protection: mode B channels stop selling a type at this many free rooms (0 = off). */
   SIM_MODE_B_KEEP_FREE: number;
+  /** A channel code whose inventory endpoint answers 500 (a broken connection); empty = none. */
+  SIM_PUSH_FAIL_CHANNEL: string;
+  /** A channel code whose booking list (the health probe) answers 500; empty = none. */
+  SIM_PROBE_FAIL_CHANNEL: string;
+  /** A channel code whose events never reach the API (it still sells and lists them); empty = none. */
+  SIM_DROP_EVENTS_CHANNEL: string;
 }
 
 const DEFAULTS: SimulatorConfig = {
@@ -27,6 +33,9 @@ const DEFAULTS: SimulatorConfig = {
   SIM_SYNC: 'on',
   SIM_PUSH_PORT: 4100,
   SIM_MODE_B_KEEP_FREE: 0,
+  SIM_PUSH_FAIL_CHANNEL: '',
+  SIM_PROBE_FAIL_CHANNEL: '',
+  SIM_DROP_EVENTS_CHANNEL: '',
 };
 
 /** Every value is optional; a given value must be valid. All problems are listed at once. */
@@ -35,7 +44,15 @@ export function validateSimulatorConfig(raw: Record<string, unknown>): Simulator
   const given = (name: keyof SimulatorConfig) => raw[name] !== undefined && raw[name] !== '';
 
   const positiveInt = (
-    name: Exclude<keyof SimulatorConfig, 'SIM_TARGET_URL' | 'SIM_SYNC' | 'SIM_MODE_B_KEEP_FREE'>,
+    name: Exclude<
+      keyof SimulatorConfig,
+      | 'SIM_TARGET_URL'
+      | 'SIM_SYNC'
+      | 'SIM_MODE_B_KEEP_FREE'
+      | 'SIM_PUSH_FAIL_CHANNEL'
+      | 'SIM_PROBE_FAIL_CHANNEL'
+      | 'SIM_DROP_EVENTS_CHANNEL'
+    >,
   ): number => {
     if (!given(name)) {
       return DEFAULTS[name];
@@ -85,6 +102,13 @@ export function validateSimulatorConfig(raw: Record<string, unknown>): Simulator
     SIM_SYNC: sync,
     SIM_PUSH_PORT: positiveInt('SIM_PUSH_PORT'),
     SIM_MODE_B_KEEP_FREE: nonNegativeInt('SIM_MODE_B_KEEP_FREE'),
+    SIM_PUSH_FAIL_CHANNEL: given('SIM_PUSH_FAIL_CHANNEL') ? String(raw.SIM_PUSH_FAIL_CHANNEL) : '',
+    SIM_PROBE_FAIL_CHANNEL: given('SIM_PROBE_FAIL_CHANNEL')
+      ? String(raw.SIM_PROBE_FAIL_CHANNEL)
+      : '',
+    SIM_DROP_EVENTS_CHANNEL: given('SIM_DROP_EVENTS_CHANNEL')
+      ? String(raw.SIM_DROP_EVENTS_CHANNEL)
+      : '',
   };
   if (config.SIM_PUSH_PORT > 65535) {
     problems.push('SIM_PUSH_PORT must be at most 65535');
@@ -129,6 +153,18 @@ export class SimulatorConfigService {
 
   get modeBKeepFree(): number {
     return this.config.get('SIM_MODE_B_KEEP_FREE', { infer: true });
+  }
+
+  get pushFailChannel(): string | null {
+    return this.config.get('SIM_PUSH_FAIL_CHANNEL', { infer: true }) || null;
+  }
+
+  get probeFailChannel(): string | null {
+    return this.config.get('SIM_PROBE_FAIL_CHANNEL', { infer: true }) || null;
+  }
+
+  get dropEventsChannel(): string | null {
+    return this.config.get('SIM_DROP_EVENTS_CHANNEL', { infer: true }) || null;
   }
 }
 

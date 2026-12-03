@@ -26,6 +26,7 @@ Dev scripts (`start:dev*`) read `.env`; prod scripts (`start:prod*`) set
 
 - `apps/<app>/src/components/<feature>/` — module + controller/resolver/processor + `dto/`
 - `libs/<domain>/src/` — `module`, `service` (rules), `repository` (all SQL), `errors`, `types`, `index.ts`
+- Libraries: `common`, `config`, `database`, `inventory`, `booking`, `channel-health`, `contracts`, `simulation`
 - `migrations/NNN_name.sql` — raw SQL, applied in order by `room-sync-cli migrate`; never edit an applied file, add a new one
 - `test/unit/`, `test/db/` — Jest; db specs run with `--runInBand`
 
@@ -57,6 +58,11 @@ Dev scripts (`start:dev*`) read `.env`; prod scripts (`start:prod*`) set
   directly after commit.
 - `seed` stores `push_url` from `CHANNEL_PUSH_BASE_URL`; `intake.db-spec` sets it to NULL and
   points one channel at a test server only inside a test (failed pushes retry in the background).
+- `ChannelHealthService.check(now)` and `probe(now)` take the time as a parameter; tests move the
+  clock instead of waiting. Alerts are idempotent (partial unique index), so the check may run on
+  every worker. A channel with `probe_url` is never judged on silence; missing bookings are
+  judged only on a successful probe, and a failed one keeps the last known list.
+- `seed` also stores `probe_url`; `intake.db-spec` sets it to NULL like `push_url`.
 - `measure` starts a fresh simulator app per run: channels apply updates 0–3 s late, and
   `ChannelViewsService.reset()` does not cancel those pending timers.
 - The simulator compresses sale times by `speed`, but network and processing delays stay in real milliseconds.

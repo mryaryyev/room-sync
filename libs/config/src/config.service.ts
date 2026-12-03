@@ -34,4 +34,28 @@ export class AppConfigService {
   get upgradeSteps(): number {
     return this.config.get('UPGRADE_STEPS', { infer: true });
   }
+
+  get healthMinSilenceMinutes(): number {
+    return this.config.get('HEALTH_MIN_SILENCE_MINUTES', { infer: true });
+  }
+
+  get healthSilenceFactor(): number {
+    return this.config.get('HEALTH_SILENCE_FACTOR', { infer: true });
+  }
+
+  get healthPushFailures(): number {
+    return this.config.get('HEALTH_PUSH_FAILURES', { infer: true });
+  }
+
+  get healthProbeEverySeconds(): number {
+    return this.config.get('HEALTH_PROBE_EVERY_SECONDS', { infer: true });
+  }
+
+  get healthProbeFailures(): number {
+    return this.config.get('HEALTH_PROBE_FAILURES', { infer: true });
+  }
+
+  get healthMissedGraceMinutes(): number {
+    return this.config.get('HEALTH_MISSED_GRACE_MINUTES', { infer: true });
+  }
 }

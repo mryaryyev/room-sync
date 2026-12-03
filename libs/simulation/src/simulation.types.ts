@@ -56,6 +56,13 @@ export interface SendOptions {
    * sell a booking its view shows as closed: a lost sale instead of an overbooking.
    */
   views?: (channel: string) => ChannelView;
+  /** Called once per booking a channel sold (its own booking list). */
+  onSold?: (channel: string, externalId: string) => void;
+  /**
+   * Channels whose events never reach the API (a broken sending side). Mode B channels still
+   * sell and list those bookings; mode A channels cannot sell without an answer.
+   */
+  dropEventsOf?: Set<string>;
   /**
    * Last room protection, with views: a mode B channel also stops selling a type when its view
    * shows this many rooms or fewer free. Default 0 (stop only when full).

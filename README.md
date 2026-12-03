@@ -62,7 +62,13 @@ GraphQL: `POST /graphql` with `{ health { ok db redis } }`.
 | `REDIS_URL` | yes | – |
 | `PORT` | no | `3000` |
 | `UPGRADE_STEPS` | no | `1`: how many room types up a guest with a confirmation may be moved when their type is full (`0` = never) |
-| `CHANNEL_PUSH_BASE_URL` | no | `http://localhost:4100`: where `seed` points the demo channels' inventory URLs (the simulator) |
+| `HEALTH_MIN_SILENCE_MINUTES` | no | `30`: a channel is never called silent sooner |
+| `HEALTH_SILENCE_FACTOR` | no | `3`: silent = quiet for longer than this × the channel's usual gap at that hour |
+| `HEALTH_PUSH_FAILURES` | no | `3`: failed inventory updates in a row (every attempt used) that raise an alert |
+| `HEALTH_PROBE_EVERY_SECONDS` | no | `300`: how often the worker asks each channel for its recent bookings |
+| `HEALTH_PROBE_FAILURES` | no | `3`: failed probes in a row that raise an alert |
+| `HEALTH_MISSED_GRACE_MINUTES` | no | `10`: a listed booking whose event has not reached us this long after the sale raises an alert |
+| `CHANNEL_PUSH_BASE_URL` | no | `http://localhost:4100`: where `seed` points the demo channels' inventory and booking-list URLs (the simulator) |
 
 The simulator needs no database. Its settings, all optional:
 
@@ -75,6 +81,9 @@ The simulator needs no database. Its settings, all optional:
 | `SIM_SPEED` | `7200` | Simulated ms per real ms (one day ≈ 12 s) |
 | `SIM_SYNC` | `on` | `off`: channels ignore inventory updates (baseline for measuring) |
 | `SIM_PUSH_PORT` | `4100` | Port where the channels receive inventory updates |
+| `SIM_PUSH_FAIL_CHANNEL` | – | A channel code whose inventory endpoint answers 500 (a broken connection) |
+| `SIM_PROBE_FAIL_CHANNEL` | – | A channel code whose booking list answers 500 (an unreachable channel) |
+| `SIM_DROP_EVENTS_CHANNEL` | – | A channel code whose events never reach the API; it still sells and lists those bookings |
 | `SIM_MODE_B_KEEP_FREE` | `0` | Last room protection: mode B channels stop selling a type when their view shows this many rooms or fewer free |
 
 Development scripts read `.env`. Production scripts (`start:prod*`, `cli:prod`) set `NODE_ENV=production` and read only `.env.production`. Real environment variables win over the file. A missing or invalid value stops the app at startup with a list of every problem.
@@ -151,6 +160,23 @@ every 10 s: re-queue rows still undelivered after 5 s (the worker stopped betwee
 ```
 
 The rows are an outbox: an update cannot be lost between the commit and the queue, and `delivered_at − received_at` measures how long the channels stayed unaware. A channel without `push_url` gets no updates.
+
+## Channel health
+
+A channel connection can break silently (for example when a sales site changes its pages). A quiet channel is not proof of that: nothing may have sold. So the worker **probes** each channel that has a `probe_url` every `HEALTH_PROBE_EVERY_SECONDS`: it asks for the channel's recent bookings (`GET /channels/:code/bookings`, answer `{ "bookings": [{ "externalId", "soldAt" }] }`). Any 2xx answer with a booking list counts as healthy, an empty one too. The list is also reconciled with what we received: a listed booking sold more than `HEALTH_MISSED_GRACE_MINUTES` ago without any event from that channel is missing. Every minute the worker checks each channel:
+
+| Alert | When | Resolved when |
+|---|---|---|
+| `UNREACHABLE` | The last `HEALTH_PROBE_FAILURES` probes failed (error, timeout, or an answer that is not a booking list) | A probe succeeds |
+| `MISSED_BOOKINGS` | The last successful probe listed bookings that never reached us (the channel's sending side is broken) | A successful probe finds none missing |
+| `SILENT` | Only channels without a probe: no event for longer than `HEALTH_SILENCE_FACTOR` × the channel's usual gap in the local hour the silence started (95th percentile of the last 7 days), and at least `HEALTH_MIN_SILENCE_MINUTES` | An event arrives |
+| `PUSH_FAILING` | The last `HEALTH_PUSH_FAILURES` inventory updates to the channel failed after every attempt | An update is delivered |
+
+For channels without a probe, comparing with the same hour keeps quiet nights from raising alerts. At most one alert per channel and kind is open; resolved alerts are kept, so the time to repair can be measured. GraphQL: `{ channelHealth { code ok lastEventAt lastDeliveredAt lastProbeOkAt missingBookings alerts { kind detail openedAt } } }`.
+
+Assumption: a real channel offers some way to list recent bookings (an API call, or its partner pages). The simulator provides one.
+
+Not included: pulling a missing booking in from the list (backfill). The alert names it; nothing pulls it in yet. Cancellations and changes are not reconciled, only whether a booking reached us.
 
 ## Channel simulator
 

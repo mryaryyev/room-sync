@@ -62,6 +62,11 @@ export async function sendAll(plan: PlannedEvent[], opts: SendOptions): Promise<
     }
     if (p.mode === ChannelMode.B && isNewBook) {
       report.sold += 1; // Mode B: the guest already has a confirmation.
+      opts.onSold?.(p.channel, p.event.externalId);
+    }
+    if (opts.dropEventsOf?.has(p.channel)) {
+      report.byResult.SKIPPED += 1; // the channel's sending is broken: nothing reaches the API
+      return;
     }
     await until(arrivalTime(p, opts.speed));
     if (refused.has(key)) {
@@ -88,6 +93,7 @@ export async function sendAll(plan: PlannedEvent[], opts: SendOptions): Promise<
             report.refused += 1;
           } else {
             report.sold += 1;
+            opts.onSold?.(p.channel, p.event.externalId);
           }
         }
         return;
