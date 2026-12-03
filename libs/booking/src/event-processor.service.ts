@@ -11,7 +11,8 @@ import {
 import { BookingStatus, EventResult } from './booking.enum';
 import { ChannelEventNotFoundError } from './booking.errors';
 import { BookingRepository } from './booking.repository';
-import { StayTarget, StoredEvent } from './booking.types';
+import { Footprint, ProcessOutcome, StayTarget, StoredEvent } from './booking.types';
+import { InventoryPushService } from './inventory-push.service';
 
 /**
  * Applies one stored channel event to bookings, stays and room assignments, in a single
@@ -24,6 +25,7 @@ export class EventProcessorService {
   constructor(
     private readonly repository: BookingRepository,
     private readonly inventory: InventoryService,
+    private readonly pushes: InventoryPushService,
   ) {}
 
   /** Every property; the worker starts one queue consumer per property. */
@@ -31,19 +33,31 @@ export class EventProcessorService {
     return this.repository.propertyIds();
   }
 
-  /** Idempotent: an event that was already processed returns its stored result. */
-  process(eventId: string): Promise<EventResult> {
+  /**
+   * Applies the event and, in the same transaction, writes an inventory update for every
+   * channel and every (type, range) whose availability may have changed (outbox).
+   * Idempotent: an event that was already processed returns its stored result and no new updates.
+   */
+  process(eventId: string): Promise<ProcessOutcome> {
     return withTransaction(this.repository.pool, async (tx) => {
       const event = await this.repository.lockEvent(eventId, tx);
       if (!event) {
         throw new ChannelEventNotFoundError(eventId);
       }
       if (event.result) {
-        return event.result;
+        return { result: event.result, pushIds: [] };
       }
+      const before = await this.repository.footprints(event.channelId, event.externalId, tx);
       const result = await this.apply(event, tx);
+      const after = await this.repository.footprints(event.channelId, event.externalId, tx);
       await this.repository.markProcessed(eventId, result, tx);
-      return result;
+      const pushIds = await this.pushes.record(
+        event.propertyId,
+        distinct([...before, ...after]),
+        eventId,
+        tx,
+      );
+      return { result, pushIds };
     });
   }
 
@@ -186,4 +200,17 @@ export class EventProcessorService {
       throw error;
     }
   }
+}
+
+/** The stay before and after a change often cover the same type and range; send it once. */
+function distinct(footprints: Footprint[]): Footprint[] {
+  const seen = new Set<string>();
+  return footprints.filter((f) => {
+    const key = `${f.roomTypeId}|${f.start}|${f.occupiedEnd}`;
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
 }

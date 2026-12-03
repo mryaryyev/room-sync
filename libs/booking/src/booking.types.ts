@@ -1,4 +1,4 @@
-import type { ChannelEvent, ChannelEventType, ChannelMode } from '@app/contracts';
+import type { ChannelEvent, ChannelEventType, ChannelMode, InventoryUpdate } from '@app/contracts';
 import { BookingStatus, EventResult } from './booking.enum';
 
 export interface Channel {
@@ -43,4 +43,30 @@ export interface StayTarget extends BookingTarget {
 /** The job put on a property's queue. The event itself is read from PostgreSQL. */
 export interface EventJob {
   eventId: string;
+}
+
+/** A room type and range whose availability may have changed (buffer included). */
+export interface Footprint {
+  roomTypeId: string;
+  start: string;
+  occupiedEnd: string;
+}
+
+/** The worker's decision plus the inventory updates written in the same transaction. */
+export interface ProcessOutcome {
+  result: EventResult;
+  /** Outbox rows to deliver; empty when the event had already been processed. */
+  pushIds: string[];
+}
+
+/** The job put on the inventory push queue. The update itself is read from PostgreSQL. */
+export interface PushJob {
+  pushId: string;
+}
+
+/** An undelivered update, ready to send. */
+export interface PendingPush {
+  id: string;
+  url: string;
+  update: InventoryUpdate;
 }

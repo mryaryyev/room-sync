@@ -7,3 +7,6 @@ export * from './demo-seed.service';
 export * from './event-processor.service';
 export * from './event-queue';
 export * from './intake.service';
+export * from './inventory-push.service';
+export * from './push-queue';
+export * from './push-queue.service';

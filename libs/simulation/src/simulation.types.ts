@@ -1,4 +1,5 @@
 import { ChannelEvent, ChannelMode, IntakeResult } from '@app/contracts';
+import type { ChannelView } from './channel-view';
 
 export interface ChannelConfig {
   code: string;
@@ -50,6 +51,11 @@ export interface SendOptions {
   /** Retries after a network error or 5xx, like a real channel would. */
   maxRetries?: number;
   retryDelayMs?: number;
+  /**
+   * The channels' own inventory views (channel sync). When given, a mode B channel does not
+   * sell a booking its view shows as closed: a lost sale instead of an overbooking.
+   */
+  views?: (channel: string) => ChannelView;
 }
 
 export type SendOutcome = IntakeResult | 'ERROR' | 'SKIPPED';
@@ -62,4 +68,6 @@ export interface SendReport {
   /** Mode A bookings refused before the sale. */
   refused: number;
   retries: number;
+  /** Mode B bookings not sold because the channel's view showed the type as full. */
+  closedByView: number;
 }

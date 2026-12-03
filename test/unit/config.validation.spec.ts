@@ -12,7 +12,17 @@ describe('validateConfig', () => {
       PORT: 3000,
       DATABASE_URL: valid.DATABASE_URL,
       REDIS_URL: valid.REDIS_URL,
+      CHANNEL_PUSH_BASE_URL: 'http://localhost:4100',
     });
+  });
+
+  it('takes an optional channel push base URL and rejects one without http(s)', () => {
+    expect(
+      validateConfig({ ...valid, CHANNEL_PUSH_BASE_URL: 'http://sim:4100/' }).CHANNEL_PUSH_BASE_URL,
+    ).toBe('http://sim:4100');
+    expect(() => validateConfig({ ...valid, CHANNEL_PUSH_BASE_URL: 'sim:4100' })).toThrow(
+      ConfigValidationError,
+    );
   });
 
   it('parses PORT as a number', () => {

@@ -1,7 +1,7 @@
 import { AddressInfo } from 'node:net';
 import { Server, createServer } from 'node:http';
 import { BookingProduct, ChannelEvent, ChannelEventType, ChannelMode } from '@app/contracts';
-import { PlannedEvent, arrivalTime, creationTime, sendAll } from '@app/simulation';
+import { ChannelView, PlannedEvent, arrivalTime, creationTime, sendAll } from '@app/simulation';
 
 interface FakeApi {
   server: Server;
@@ -117,6 +117,29 @@ describe('OTA simulator: sender', () => {
       expect(report.sold).toBe(1);
       expect(api.received).toHaveLength(1);
       expect(api.received[0].atMs).toBeGreaterThanOrEqual(300);
+    } finally {
+      api.server.close();
+    }
+  });
+
+  it('with sync, a mode B channel does not sell a type its view shows as full', async () => {
+    const api = await fakeApi(false);
+    try {
+      const view = new ChannelView();
+      view.apply({
+        roomType: 'Standard',
+        start: '2026-12-07T11:00:00.000Z',
+        end: '2026-12-08T03:30:00.000Z',
+        free: 0,
+      });
+      const plan = [
+        ev('ota-b1', ChannelMode.B, 'b-1', 1, ChannelEventType.BOOK, 0),
+        ev('ota-b1', ChannelMode.B, 'b-1', 2, ChannelEventType.CANCEL, 20),
+      ];
+      const report = await sendAll(plan, { baseUrl: api.url, speed: 1, views: () => view });
+      expect(report).toMatchObject({ sold: 0, closedByView: 1, sent: 0 });
+      expect(report.byResult.SKIPPED).toBe(2); // the CANCEL of a booking never sold is not sent
+      expect(api.received).toHaveLength(0);
     } finally {
       api.server.close();
     }

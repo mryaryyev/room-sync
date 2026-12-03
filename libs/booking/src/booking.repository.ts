@@ -3,7 +3,14 @@ import type { Pool, PoolClient } from 'pg';
 import type { ChannelEvent } from '@app/contracts';
 import { PG_POOL, Queryable } from '@app/database';
 import { BookingStatus, EventResult } from './booking.enum';
-import { BookingRecord, BookingTarget, Channel, StayTarget, StoredEvent } from './booking.types';
+import {
+  BookingRecord,
+  BookingTarget,
+  Channel,
+  Footprint,
+  StayTarget,
+  StoredEvent,
+} from './booking.types';
 
 /** All SQL of booking intake: channels, the event inbox, channel bookings and stays. */
 @Injectable()
@@ -154,6 +161,32 @@ export class BookingRepository {
 
   async deleteStay(stayId: string, tx: PoolClient): Promise<void> {
     await tx.query('DELETE FROM stay WHERE id = $1', [stayId]);
+  }
+
+  /**
+   * Where the booking's stay sits now: its room type and, if a room is held, that room's type
+   * (they differ once a guest is moved to another type). Empty when there is no stay.
+   */
+  async footprints(channelId: string, externalId: string, tx: PoolClient): Promise<Footprint[]> {
+    const { rows } = await tx.query<{ room_type_id: string; start: Date; end: Date }>(
+      `SELECT t.room_type_id, lower(s.range) AS start,
+              upper(s.range) + make_interval(mins => s.buffer_minutes) AS "end"
+         FROM channel_booking b
+         JOIN stay s ON s.channel_booking_id = b.id
+         CROSS JOIN LATERAL (
+           SELECT s.room_type_id
+           UNION
+           SELECT r.room_type_id FROM assignment a JOIN room r ON r.id = a.room_id
+            WHERE a.stay_id = s.id AND a.active
+         ) t
+        WHERE b.channel_id = $1 AND b.external_id = $2`,
+      [channelId, externalId],
+    );
+    return rows.map((r) => ({
+      roomTypeId: r.room_type_id,
+      start: r.start.toISOString(),
+      occupiedEnd: r.end.toISOString(),
+    }));
   }
 
   /** Every property; the worker starts one queue consumer per property. */
