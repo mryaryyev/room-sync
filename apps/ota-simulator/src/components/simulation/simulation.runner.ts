@@ -37,9 +37,10 @@ export class SimulationRunner {
       speed: scenario.speed,
       // Sync off: channels never learn about other channels' sales (baseline for measuring).
       views: this.config.sync ? (channel) => this.views.view(channel) : undefined,
+      modeBKeepFree: this.config.modeBKeepFree,
     });
     this.logger.log(
-      `report ${JSON.stringify({ ...report, sync: this.config.sync, updatesReceived: this.views.received })}`,
+      `report ${JSON.stringify({ ...report, sync: this.config.sync, modeBKeepFree: this.config.modeBKeepFree, updatesReceived: this.views.received })}`,
     );
     return report;
   }

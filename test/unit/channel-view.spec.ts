@@ -34,4 +34,13 @@ describe('Simulator channel view', () => {
     v.apply(update(1));
     expect(v.isClosed(night)).toBe(false);
   });
+
+  it('last room protection: with keepFree 1 the type closes when one room is left', () => {
+    const v = new ChannelView();
+    v.apply(update(2));
+    expect(v.isClosed(night, 1)).toBe(false);
+    v.apply(update(1));
+    expect(v.isClosed(night)).toBe(false); // a channel without protection still sells
+    expect(v.isClosed(night, 1)).toBe(true);
+  });
 });

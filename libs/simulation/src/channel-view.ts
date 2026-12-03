@@ -29,7 +29,9 @@ interface ViewEntry {
 /**
  * What one channel believes it can sell. An update says "N rooms of this type are free for
  * this range"; the channel stops selling a type for any range that overlaps a range it was
- * last told has 0 free rooms, and sells it again after a later update says otherwise.
+ * last told has `keepFree` or fewer free rooms, and sells it again after a later update says
+ * otherwise. keepFree 0: stop at full. keepFree 1: last room protection (leave the last room
+ * to channels that ask first).
  */
 export class ChannelView {
   private readonly byType = new Map<string, Map<string, ViewEntry>>();
@@ -44,10 +46,10 @@ export class ChannelView {
     this.byType.set(u.roomType, entries);
   }
 
-  isClosed(b: BookingState): boolean {
+  isClosed(b: BookingState, keepFree = 0): boolean {
     const r = stayRange(b);
     for (const e of this.byType.get(b.roomType)?.values() ?? []) {
-      if (e.free === 0 && e.start < r.end && r.start < e.end) {
+      if (e.free <= keepFree && e.start < r.end && r.start < e.end) {
         return true;
       }
     }

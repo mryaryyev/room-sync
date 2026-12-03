@@ -56,6 +56,11 @@ export interface SendOptions {
    * sell a booking its view shows as closed: a lost sale instead of an overbooking.
    */
   views?: (channel: string) => ChannelView;
+  /**
+   * Last room protection, with views: a mode B channel also stops selling a type when its view
+   * shows this many rooms or fewer free. Default 0 (stop only when full).
+   */
+  modeBKeepFree?: number;
 }
 
 export type SendOutcome = IntakeResult | 'ERROR' | 'SKIPPED';
@@ -68,6 +73,6 @@ export interface SendReport {
   /** Mode A bookings refused before the sale. */
   refused: number;
   retries: number;
-  /** Mode B bookings not sold because the channel's view showed the type as full. */
+  /** Mode B bookings not sold because the channel's view showed the type as closed. */
   closedByView: number;
 }
