@@ -14,8 +14,12 @@ import { ComponentsModule } from './components/components.module';
       inject: [AppConfigService],
       useFactory: (config: AppConfigService) => ({
         autoSchemaFile: true,
+        // Live dashboard signal over WebSocket at the same path (graphql-ws protocol).
+        subscriptions: { 'graphql-ws': true },
         playground: false,
         introspection: !config.isProduction,
+        // Clients get the message and code only (domain errors set both), never a stack trace.
+        includeStacktraceInErrorResponses: false,
       }),
     }),
     CommonModule,
