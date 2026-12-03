@@ -10,17 +10,19 @@ NestJS monorepo. All apps share one PostgreSQL and one Redis. Architecture rules
 
 ```
 apps/
-  room-sync-api/      HTTP: REST for channel events, GraphQL for reads, GET /health
+  room-sync-api/      HTTP: REST for channel events, GraphQL for reads and blocks, MCP at /mcp, GET /health
   room-sync-worker/   background process: queue processors and scheduled jobs (no HTTP port)
-  room-sync-cli/      one-shot commands: migrate, seed, health
+  room-sync-cli/      one-shot commands: migrate, seed, health, token
   ota-simulator/      fake sales channels that send booking events to the API over HTTP
 libs/
+  access/             bearer tokens with read or write scope (only their hashes are configured)
   booking/            channel event intake: inbox, per-property queue, event processor
   common/             Message enum, logging interceptor, domain error filter, validation
   config/             typed, validated settings; apps stop at startup on missing values
   contracts/          channel event shape shared by the API and the simulator
   database/           PostgreSQL pool, Redis client, health check, migration runner
   inventory/          rooms held per time range; overlaps rejected by an EXCLUDE constraint
+  operator/           the owner's changes (room blocks) with a preview and an action log
   simulation/         seeded scenario: plan generator and HTTP sender
 migrations/           raw SQL, applied in file order
 ```
@@ -33,6 +35,7 @@ Each app registers its features in `src/components/components.module.ts`; each f
 - PostgreSQL 16 (`tstzrange` + `EXCLUDE` constraints via `btree_gist`)
 - Redis 7 (queue)
 - GraphQL (Apollo, code-first)
+- MCP (Model Context Protocol) over Streamable HTTP, `@modelcontextprotocol/sdk`
 - Jest: unit tests and integration tests against real PostgreSQL and Redis
 - GitHub Actions CI with PostgreSQL and Redis services
 
@@ -68,6 +71,7 @@ GraphQL: `POST /graphql` with `{ health { ok db redis } }`; subscriptions over W
 | `HEALTH_PROBE_EVERY_SECONDS` | no | `300`: how often the worker asks each channel for its recent bookings |
 | `HEALTH_PROBE_FAILURES` | no | `3`: failed probes in a row that raise an alert |
 | `HEALTH_MISSED_GRACE_MINUTES` | no | `10`: a listed booking whose event has not reached us this long after the sale raises an alert |
+| `ACCESS_TOKENS` | no | empty: nobody may write. `name:read\|write:<sha256>` entries, comma-separated; create one with `npm run cli -- token <name> <read\|write>` |
 | `CHANNEL_PUSH_BASE_URL` | no | `http://localhost:4100`: where `seed` points the demo channels' inventory and booking-list URLs (the simulator) |
 
 The simulator needs no database. Its settings, all optional:
@@ -100,6 +104,7 @@ Development scripts read `.env`. Production scripts (`start:prod*`, `cli:prod`) 
 | `npm run cli -- migrate` | Built CLI: apply pending migrations from `./migrations` (`cli:prod -- migrate` in production) |
 | `npm run cli -- seed` | Built CLI: create the demo property on an empty database (skips otherwise) |
 | `npm run cli -- health` | Built CLI: exit code 0 when PostgreSQL and Redis answer |
+| `npm run cli -- token <name> <read\|write>` | Built CLI: a new access token (shown once) and its `ACCESS_TOKENS` entry |
 | `npm run start:dev:sim` / `npm run start:sim` | Run the simulator (dev / built) |
 | `npm run measure` | Compare strategies on simulated traffic (after `npm run build`; ~30 min); writes `docs/measurements.md` |
 
@@ -203,7 +208,54 @@ subscription { inventoryChanged(propertyId: "1") { changedAt } }
 
 Live updates: after each processed event the worker publishes the property id on the Redis channel `room-sync:inventory-changed`. Every API process subscribes and passes it to GraphQL subscribers over WebSocket (`graphql-ws`, same `/graphql` path). It is only a signal: the client fetches the queries again. A lost signal delays the screen, never the booking.
 
-Not included: authentication (read-only demo) and writes from the screen (blocking a room, moving a guest).
+Reads need no token (read-only demo). Blocking a room is described below; moving a guest by hand is not included.
+
+## Room blocks and AI tools (MCP)
+
+The owner can take a room off sale for a time (`MAINTENANCE` or `STOP_SELL`) and put it back. A block is written like a channel event: in one transaction with an action log row (`operator_action`) and an inventory update per channel (outbox), then queued and signalled to the dashboard. Only free time can be blocked; a stay is never moved. The room row is locked and the `EXCLUDE` constraint decides, so a room taken after the preview is `REFUSED`, not double held.
+
+Writes need a bearer token with write scope. Only the SHA-256 of each token is configured:
+
+```bash
+npm run cli -- token owner write   # prints the token once and the ACCESS_TOKENS entry
+```
+
+GraphQL (for screens):
+
+```graphql
+{ blocks(propertyId: "1") { id roomNumber reason start end createdBy } }
+mutation { blockRoom(input: { propertyId: "1", roomNumber: "301", reason: MAINTENANCE,
+  from: "2026-12-07T14:00", to: "2026-12-07T18:00" }) { outcome blockId updates } }
+mutation { releaseBlock(propertyId: "1", blockId: "12") { outcome } }
+```
+
+Times in `from` / `to` are local to the property (`YYYY-MM-DDTHH:MM`), as the owner says them.
+
+**MCP** at `/mcp` (Streamable HTTP) lets an AI assistant use the same services as tools:
+
+| Tool | Scope | What it does |
+|---|---|---|
+| `list_properties` | read | Properties with their time zones |
+| `room_board` | read | Every room now: status, until when, booking, next hold |
+| `timeline` | read | Stays and blocks per room for a local range (≤ 31 days) |
+| `availability` | read | Free and total rooms per type for a local range |
+| `conflicts` | read | Sold stays that could not get a room |
+| `channel_health` | read | Channels with their alerts |
+| `list_blocks` | read | Active blocks with their ids |
+| `block_room` | write | Preview, confirmation, then the block |
+| `release_block` | write | Preview, confirmation, then the room is back on sale |
+
+- **Scopes:** without a token a client gets the read tools; a write-scope token adds the write tools. A session keeps the token it was opened with.
+- **The person confirms, not the model.** A write tool first builds a preview (room, local times, what holds the room, which channels get an update). If the client supports elicitation, the server asks the person with that text and waits up to 5 minutes; "no", a closed question or no answer changes nothing. Clients without elicitation ask with their own permission prompt for tools marked `destructiveHint`; the log records which way it was confirmed (`ELICITATION` or `CLIENT`).
+- **Data, not instructions:** booking ids and channel codes come from outside channels; the server's instructions tell the model to treat them as data. No guest names, phones or emails are stored, so none reach the model.
+- **Sessions** are kept in memory (one API process); a confirmation question is a request from the server in the middle of a tool call, and its answer must reach the same session. Idle sessions close after 30 minutes; at most 100 are open.
+
+A client that speaks Streamable HTTP connects with the URL and, for writes, the token header:
+
+```json
+{ "mcpServers": { "room-sync": { "type": "http", "url": "http://localhost:3000/mcp",
+  "headers": { "Authorization": "Bearer <token>" } } } }
+```
 
 ## Channel simulator
 

@@ -59,6 +59,9 @@ export interface ProcessOutcome {
   pushIds: string[];
 }
 
+/** What changed the availability: a channel event or an owner's action (a block). */
+export type PushCause = { eventId: string } | { operatorActionId: string };
+
 /** The job put on the inventory push queue. The update itself is read from PostgreSQL. */
 export interface PushJob {
   pushId: string;
