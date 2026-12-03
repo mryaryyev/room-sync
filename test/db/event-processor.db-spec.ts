@@ -61,7 +61,8 @@ describe('Event processor: bookings, versions, rooms (real PostgreSQL)', () => {
        VALUES ($1, $2, $3, $4, $5) RETURNING id`,
       [channelId, e.externalId, e.version, e.type, event],
     );
-    return { id: rows[0].id, result: await processor.process(rows[0].id) };
+    const outcome = await processor.process(rows[0].id);
+    return { id: rows[0].id, result: outcome.result, pushIds: outcome.pushIds };
   }
 
   async function roomOf(externalId: string): Promise<string | null> {
@@ -192,7 +193,61 @@ describe('Event processor: bookings, versions, rooms (real PostgreSQL)', () => {
       type: BOOK,
       booking: night,
     });
-    expect(await processor.process(first.id)).toBe(EventResult.ASSIGNED);
+    expect(await processor.process(first.id)).toEqual({
+      result: EventResult.ASSIGNED,
+      pushIds: [], // the first run already wrote the updates
+    });
     expect(await count('assignment WHERE active')).toBe(1);
+  });
+
+  describe('inventory updates (outbox)', () => {
+    beforeEach(async () => {
+      await pool.query("UPDATE channel SET push_url = 'http://127.0.0.1:9/' || code");
+    });
+
+    const pushes = async () =>
+      (
+        await pool.query<{ channel: string; free: number; start: Date }>(
+          `SELECT c.code AS channel, p.free, lower(p.range) AS start
+             FROM inventory_push p JOIN channel c ON c.id = p.channel_id
+            ORDER BY p.id`,
+        )
+      ).rows;
+
+    it('BOOK writes one update per channel with a push URL, in the same transaction', async () => {
+      const x1 = await send(channelB, { externalId: 'x1', version: 1, type: BOOK, booking: night });
+      expect(x1.pushIds).toHaveLength(3); // chan-a, chan-b and the fixture's 'test' channel
+      // 3 Standard rooms, one now taken; the selling channel is told too.
+      expect((await pushes()).map((p) => [p.channel, p.free])).toEqual([
+        ['test', 2],
+        ['chan-a', 2],
+        ['chan-b', 2],
+      ]);
+    });
+
+    it('MODIFY to another date announces both ranges: the freed one and the new one', async () => {
+      await send(channelB, { externalId: 'x1', version: 1, type: BOOK, booking: night });
+      const modify = await send(channelB, {
+        externalId: 'x1',
+        version: 2,
+        type: MODIFY,
+        booking: { ...night, date: '2026-12-09' },
+      });
+      expect(modify.pushIds).toHaveLength(6);
+      const latest = (await pushes()).slice(3);
+      expect(latest.filter((p) => p.free === 3)).toHaveLength(3); // 12-07 is free again
+      expect(latest.filter((p) => p.free === 2)).toHaveLength(3); // 12-09 has one taken
+    });
+
+    it('an event that changes nothing (STALE) writes no updates', async () => {
+      await send(channelB, { externalId: 'x1', version: 2, type: CANCEL });
+      const late = await send(channelB, {
+        externalId: 'x1',
+        version: 1,
+        type: BOOK,
+        booking: night,
+      });
+      expect(late.pushIds).toEqual([]);
+    });
   });
 });
