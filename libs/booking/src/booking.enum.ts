@@ -1,8 +1,10 @@
 /** The worker's decision for one channel event (stored in `channel_event.result`). */
 export enum EventResult {
   ASSIGNED = 'ASSIGNED',
-  /** Mode B: sold, but no room of the type is free. The stay is kept for later handling. */
-  UNASSIGNED = 'UNASSIGNED',
+  /** The type was full; placed in a type up at the same price (`assignment.reason = UPGRADE`). */
+  UPGRADED = 'UPGRADED',
+  /** Sold, but no room in the type or the types up: the stay is kept and a conflict is opened. */
+  CONFLICT = 'CONFLICT',
   /** Mode A: no room, the channel will not sell. */
   REJECTED = 'REJECTED',
   CANCELLED = 'CANCELLED',
@@ -10,6 +12,13 @@ export enum EventResult {
   STALE = 'STALE',
   /** Unknown room type or product, or the request does not fit the product. */
   INVALID = 'INVALID',
+}
+
+/** Matches the CHECK on `conflict.resolution`. */
+export enum ConflictResolution {
+  /** A later change found a room. */
+  ASSIGNED = 'ASSIGNED',
+  CANCELLED = 'CANCELLED',
 }
 
 /** Matches the CHECK on `channel_booking.status`. */

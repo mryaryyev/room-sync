@@ -4,6 +4,8 @@ import { AppConfig } from './config.types';
 const DEFAULT_PORT = 3000;
 /** The channel simulator listens here by default (SIM_PUSH_PORT). */
 const DEFAULT_CHANNEL_PUSH_BASE_URL = 'http://localhost:4100';
+/** One type up at the same price (step 01 decision). */
+const DEFAULT_UPGRADE_STEPS = 1;
 
 /**
  * Turns raw environment values into a typed AppConfig.
@@ -53,12 +55,25 @@ export function validateConfig(raw: Record<string, unknown>): AppConfig {
     return text.replace(/\/+$/, '');
   };
 
+  const nonNegativeInt = (name: string, fallback: number): number => {
+    const value = raw[name];
+    if (value === undefined || value === '') {
+      return fallback;
+    }
+    const parsed = Number(value);
+    if (!Number.isInteger(parsed) || parsed < 0) {
+      problems.push(`${name} must be a non-negative integer`);
+    }
+    return parsed;
+  };
+
   const config: AppConfig = {
     NODE_ENV: typeof raw.NODE_ENV === 'string' && raw.NODE_ENV ? raw.NODE_ENV : 'development',
     PORT: port('PORT'),
     DATABASE_URL: urlWithScheme('DATABASE_URL', ['postgres', 'postgresql']),
     REDIS_URL: urlWithScheme('REDIS_URL', ['redis', 'rediss']),
     CHANNEL_PUSH_BASE_URL: optionalHttpUrl('CHANNEL_PUSH_BASE_URL', DEFAULT_CHANNEL_PUSH_BASE_URL),
+    UPGRADE_STEPS: nonNegativeInt('UPGRADE_STEPS', DEFAULT_UPGRADE_STEPS),
   };
 
   if (problems.length > 0) {

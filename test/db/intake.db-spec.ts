@@ -208,6 +208,8 @@ describe('Intake end to end: API → queue → worker → PostgreSQL', () => {
       WITH b AS (SELECT id FROM channel_booking WHERE external_id LIKE 'ota-%'),
            s AS (SELECT id FROM stay WHERE channel_booking_id IN (SELECT id FROM b))
       DELETE FROM assignment WHERE stay_id IN (SELECT id FROM s)`);
+    await pool.query(`DELETE FROM conflict WHERE stay_id IN (SELECT s.id FROM stay s
+      JOIN channel_booking b ON b.id = s.channel_booking_id WHERE b.external_id LIKE 'ota-%')`);
     await pool.query(`DELETE FROM stay WHERE channel_booking_id IN
       (SELECT id FROM channel_booking WHERE external_id LIKE 'ota-%')`);
     await pool.query(`DELETE FROM inventory_push WHERE event_id IN
@@ -293,10 +295,20 @@ describe('Intake end to end: API → queue → worker → PostgreSQL', () => {
             WHERE e.external_id LIKE 'ota-%'`,
         )
       ).rows[0];
+      const conflicts = (
+        await pool.query<{ open: number; resolved: number }>(
+          `SELECT count(*) FILTER (WHERE c.resolved_at IS NULL)::int AS open,
+                  count(*) FILTER (WHERE c.resolved_at IS NOT NULL)::int AS resolved
+             FROM conflict c JOIN stay s ON s.id = c.stay_id
+             JOIN channel_booking b ON b.id = s.channel_booking_id
+            WHERE b.external_id LIKE 'ota-%'`,
+        )
+      ).rows[0];
       // The apps run with logger: false, which silences Nest's Logger here too.
       process.stdout.write(
         `simulator day (sync ${sync ? 'on' : 'off'}): ${JSON.stringify(report)} ` +
           `${JSON.stringify(results)} planned=${unique.size} stored=${stored} ` +
+          `conflicts open=${conflicts.open} resolved=${conflicts.resolved} ` +
           `pushes=${gap.n} received=${views.received} ` +
           `gap p50=${Math.round(gap.p50 ?? 0)}ms p95=${Math.round(gap.p95 ?? 0)}ms\n`,
       );

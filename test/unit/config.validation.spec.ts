@@ -13,7 +13,18 @@ describe('validateConfig', () => {
       DATABASE_URL: valid.DATABASE_URL,
       REDIS_URL: valid.REDIS_URL,
       CHANNEL_PUSH_BASE_URL: 'http://localhost:4100',
+      UPGRADE_STEPS: 1,
     });
+  });
+
+  it('takes UPGRADE_STEPS 0 or more and rejects anything else', () => {
+    expect(validateConfig({ ...valid, UPGRADE_STEPS: '0' }).UPGRADE_STEPS).toBe(0);
+    expect(validateConfig({ ...valid, UPGRADE_STEPS: '2' }).UPGRADE_STEPS).toBe(2);
+    for (const bad of ['-1', '1.5', 'one']) {
+      expect(() => validateConfig({ ...valid, UPGRADE_STEPS: bad })).toThrow(
+        'UPGRADE_STEPS must be a non-negative integer',
+      );
+    }
   });
 
   it('takes an optional channel push base URL and rejects one without http(s)', () => {

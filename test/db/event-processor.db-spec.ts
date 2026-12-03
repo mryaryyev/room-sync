@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { Pool } from 'pg';
 import { BookingModule, EventProcessorService, EventResult } from '@app/booking';
-import { AppConfigModule } from '@app/config';
+import { AppConfigModule, AppConfigService } from '@app/config';
 import { BookingProduct, ChannelEvent, ChannelEventType } from '@app/contracts';
 import { HoldReason, InventoryService } from '@app/inventory';
 import { SmallMotel, openTestDb, resetDb, seedSmallMotel } from './fixtures';
@@ -156,13 +156,127 @@ describe('Event processor: bookings, versions, rooms (real PostgreSQL)', () => {
     expect(await count('stay')).toBe(0);
   });
 
-  it('mode B: no room → UNASSIGNED, the stay is kept (the guest already has a confirmation)', async () => {
-    await fillStandard();
-    const b1 = await send(channelB, { externalId: 'b1', version: 1, type: BOOK, booking: night });
-    expect(b1.result).toBe(EventResult.UNASSIGNED);
-    expect(await bookingOf('b1')).toEqual({ version: 1, status: 'ACTIVE' });
-    expect(await roomOf('b1')).toBeNull();
-    expect(await count('stay')).toBe(1);
+  describe('mode B when the type is full: upgrade or conflict', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    async function fillDeluxe() {
+      const r = await inventory.resolveRange(motel.overnightId, { date: '2026-12-07' });
+      for (const roomId of motel.deluxeRooms) {
+        await inventory.hold({ roomId, ...r, reason: HoldReason.STOP_SELL });
+      }
+    }
+
+    const reasonOf = async (externalId: string) =>
+      (
+        await pool.query<{ reason: string }>(
+          `SELECT a.reason FROM channel_booking b
+             JOIN stay s ON s.channel_booking_id = b.id
+             JOIN assignment a ON a.stay_id = s.id AND a.active
+            WHERE b.external_id = $1`,
+          [externalId],
+        )
+      ).rows[0]?.reason;
+
+    const conflicts = async () =>
+      (
+        await pool.query<{ open: boolean; resolution: string | null }>(
+          'SELECT resolved_at IS NULL AS open, resolution FROM conflict ORDER BY id',
+        )
+      ).rows;
+
+    const upgradeSteps = (n: number) =>
+      jest.spyOn(moduleRef.get(AppConfigService), 'upgradeSteps', 'get').mockReturnValue(n);
+
+    it('type full → UPGRADED to the next type up; the stay keeps the type that was sold', async () => {
+      await fillStandard();
+      const b1 = await send(channelB, { externalId: 'b1', version: 1, type: BOOK, booking: night });
+      expect(b1.result).toBe(EventResult.UPGRADED);
+      expect(await roomOf('b1')).toBe('301');
+      expect(await reasonOf('b1')).toBe('UPGRADE');
+      const { rows } = await pool.query<{ room_type_id: string }>('SELECT room_type_id FROM stay');
+      expect(rows[0].room_type_id).toBe(motel.standardId);
+      expect(await conflicts()).toEqual([]);
+    });
+
+    it('type and the next one full → CONFLICT: the stay is kept without a room, one conflict opened', async () => {
+      await fillStandard();
+      await fillDeluxe();
+      const b1 = await send(channelB, { externalId: 'b1', version: 1, type: BOOK, booking: night });
+      expect(b1.result).toBe(EventResult.CONFLICT);
+      expect(await bookingOf('b1')).toEqual({ version: 1, status: 'ACTIVE' });
+      expect(await roomOf('b1')).toBeNull();
+      expect(await count('stay')).toBe(1);
+      // A later version that still finds no room does not open a second conflict.
+      await send(channelB, { externalId: 'b1', version: 2, type: MODIFY, booking: night });
+      expect(await conflicts()).toEqual([{ open: true, resolution: null }]);
+    });
+
+    it('a conflict is resolved (not deleted) when the booking is cancelled', async () => {
+      await fillStandard();
+      await fillDeluxe();
+      await send(channelB, { externalId: 'b1', version: 1, type: BOOK, booking: night });
+      await send(channelB, { externalId: 'b1', version: 2, type: CANCEL });
+      expect(await conflicts()).toEqual([{ open: false, resolution: 'CANCELLED' }]);
+    });
+
+    it('a conflict is resolved when a later change finds a room', async () => {
+      await fillStandard();
+      await fillDeluxe();
+      await send(channelB, { externalId: 'b1', version: 1, type: BOOK, booking: night });
+      const moved = await send(channelB, {
+        externalId: 'b1',
+        version: 2,
+        type: MODIFY,
+        booking: { ...night, date: '2026-12-09' },
+      });
+      expect(moved.result).toBe(EventResult.ASSIGNED);
+      expect(await roomOf('b1')).toBe('201');
+      expect(await conflicts()).toEqual([{ open: false, resolution: 'ASSIGNED' }]);
+    });
+
+    it('an upgraded guest keeps the upgraded room on MODIFY', async () => {
+      await fillStandard();
+      await send(channelB, { externalId: 'b1', version: 1, type: BOOK, booking: night });
+      const modify = await send(channelB, {
+        externalId: 'b1',
+        version: 2,
+        type: MODIFY,
+        booking: night,
+      });
+      expect(modify.result).toBe(EventResult.UPGRADED);
+      expect(await roomOf('b1')).toBe('301');
+      expect(await reasonOf('b1')).toBe('UPGRADE');
+    });
+
+    it('UPGRADE_STEPS = 0 (no reassignment): a full type is a CONFLICT even with Deluxe free', async () => {
+      upgradeSteps(0);
+      await fillStandard();
+      const b1 = await send(channelB, { externalId: 'b1', version: 1, type: BOOK, booking: night });
+      expect(b1.result).toBe(EventResult.CONFLICT);
+      expect(await count('conflict')).toBe(1);
+    });
+
+    it('UPGRADE_STEPS = 2 moves up two types, nearest first', async () => {
+      const suiteId = (
+        await pool.query<{ id: string }>(
+          `INSERT INTO room_type (property_id, name, upgrade_rank) VALUES ($1, 'Suite', 3) RETURNING id`,
+          [motel.propertyId],
+        )
+      ).rows[0].id;
+      await pool.query(
+        `INSERT INTO room (room_type_id, number, assign_order) VALUES ($1, '401', 1)`,
+        [suiteId],
+      );
+      await fillStandard();
+      await fillDeluxe();
+      expect(
+        (await send(channelB, { externalId: 'b1', version: 1, type: BOOK, booking: night })).result,
+      ).toBe(EventResult.CONFLICT); // default: one step, Deluxe is full
+      upgradeSteps(2);
+      const b2 = await send(channelB, { externalId: 'b2', version: 1, type: BOOK, booking: night });
+      expect(b2.result).toBe(EventResult.UPGRADED);
+      expect(await roomOf('b2')).toBe('401');
+    });
   });
 
   it('an unknown room type or a time outside the product is INVALID', async () => {

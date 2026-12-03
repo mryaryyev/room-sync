@@ -61,6 +61,7 @@ GraphQL: `POST /graphql` with `{ health { ok db redis } }`.
 | `DATABASE_URL` | yes | – |
 | `REDIS_URL` | yes | – |
 | `PORT` | no | `3000` |
+| `UPGRADE_STEPS` | no | `1`: how many room types up a guest with a confirmation may be moved when their type is full (`0` = never) |
 | `CHANNEL_PUSH_BASE_URL` | no | `http://localhost:4100`: where `seed` points the demo channels' inventory URLs (the simulator) |
 
 The simulator needs no database. Its settings, all optional:
@@ -120,10 +121,22 @@ worker (one event at a time per property, one transaction):
   CANCEL → free the room (or keep a tombstone if the booking never arrived)
   BOOK / MODIFY → stay (type + time range) → the previous room first, then free rooms
                   in the owner's order, each attempt in a SAVEPOINT
-  no room → mode A: REJECTED · mode B: UNASSIGNED (the guest already has a confirmation)
+  no room → mode A BOOK: REJECTED
+          · otherwise (the guest has a confirmation): a type up at the same price (UPGRADED),
+            or no room at all → conflict record + warning (CONFLICT)
 ```
 
 Retries are harmless at every step: the inbox has a unique key, and a job that runs again returns the stored result.
+
+## Room assignment and conflicts
+
+A mode B channel has already confirmed the guest when its event arrives, so refusing does not help. When the sold type is full:
+
+1. A room one type up, at the same price (`UPGRADED`; `assignment.reason = UPGRADE`, the stay keeps the type that was sold).
+2. Otherwise the stay is kept without a room, a row is opened in `conflict` and a warning is logged (`CONFLICT`). At most one open conflict per stay.
+3. The conflict is resolved, not deleted, when the booking is cancelled or a later change finds a room.
+
+A guest's previous room is preferred only within its own type, so an upgraded guest keeps the upgrade on a change. Inventory updates cover the type of the room actually used.
 
 ## Inventory updates to channels
 
