@@ -117,6 +117,15 @@
       "compilerOptions": {
         "tsConfigPath": "libs/channel-health/tsconfig.lib.json"
       }
+    },
+    "read-model": {
+      "type": "library",
+      "root": "libs/read-model",
+      "entryFile": "index",
+      "sourceRoot": "libs/read-model/src",
+      "compilerOptions": {
+        "tsConfigPath": "libs/read-model/tsconfig.lib.json"
+      }
     }
   }
 }
