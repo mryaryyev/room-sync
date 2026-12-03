@@ -12,7 +12,8 @@ export async function openTestDb(): Promise<Pool> {
 /** Empties all domain tables (keeps schema_migrations). */
 export async function resetDb(pool: Pool): Promise<void> {
   await pool.query(
-    'TRUNCATE assignment, room, room_type, product, property RESTART IDENTITY CASCADE',
+    `TRUNCATE assignment, stay, channel_event, channel_booking, channel,
+              room, room_type, product, property RESTART IDENTITY CASCADE`,
   );
 }
 
@@ -24,6 +25,8 @@ export interface SmallMotel {
   deluxeRooms: string[];
   overnightId: string;
   hourlyId: string;
+  /** Creates a booking + stay, so a STAY assignment has something to point at. */
+  newStay: () => Promise<string>;
 }
 
 /** 3 Standard + 2 Deluxe rooms, overnight 20:00–12:00 and 4-hour hourly 10:00–22:00, 30-minute buffer. */
@@ -55,14 +58,41 @@ export async function seedSmallMotel(pool: Pool): Promise<SmallMotel> {
   ];
   const deluxeRooms = [await room(deluxeId, '301', 1), await room(deluxeId, '302', 2)];
   const overnightId = await one(
-    `INSERT INTO product (property_id, name, kind, check_in_time, check_out_time, buffer_minutes)
-     VALUES ($1, 'Overnight', 'OVERNIGHT', '20:00', '12:00', 30) RETURNING id`,
+    `INSERT INTO product (property_id, code, name, kind, check_in_time, check_out_time, buffer_minutes)
+     VALUES ($1, 'OVERNIGHT', 'Overnight', 'OVERNIGHT', '20:00', '12:00', 30) RETURNING id`,
     [propertyId],
   );
   const hourlyId = await one(
-    `INSERT INTO product (property_id, name, kind, duration_minutes, sell_from, sell_until, buffer_minutes)
-     VALUES ($1, 'Hourly 4h', 'HOURLY', 240, '10:00', '22:00', 30) RETURNING id`,
+    `INSERT INTO product (property_id, code, name, kind, duration_minutes, sell_from, sell_until, buffer_minutes)
+     VALUES ($1, 'HOURLY', 'Hourly 4h', 'HOURLY', 240, '10:00', '22:00', 30) RETURNING id`,
     [propertyId],
   );
-  return { propertyId, standardId, deluxeId, standardRooms, deluxeRooms, overnightId, hourlyId };
+  const channelId = await one(
+    `INSERT INTO channel (property_id, code, mode) VALUES ($1, 'test', 'B') RETURNING id`,
+    [propertyId],
+  );
+  let n = 0;
+  const newStay = async (): Promise<string> => {
+    n += 1;
+    const bookingId = await one(
+      `INSERT INTO channel_booking (channel_id, external_id, version, status)
+       VALUES ($1, $2, 1, 'ACTIVE') RETURNING id`,
+      [channelId, `t-${n}`],
+    );
+    return one(
+      `INSERT INTO stay (channel_booking_id, product_id, room_type_id, range, buffer_minutes)
+       VALUES ($1, $2, $3, tstzrange('2026-12-03', '2026-12-04'), 30) RETURNING id`,
+      [bookingId, overnightId, standardId],
+    );
+  };
+  return {
+    propertyId,
+    standardId,
+    deluxeId,
+    standardRooms,
+    deluxeRooms,
+    overnightId,
+    hourlyId,
+    newStay,
+  };
 }
