@@ -108,6 +108,15 @@
       "compilerOptions": {
         "tsConfigPath": "libs/booking/tsconfig.lib.json"
       }
+    },
+    "channel-health": {
+      "type": "library",
+      "root": "libs/channel-health",
+      "entryFile": "index",
+      "sourceRoot": "libs/channel-health/src",
+      "compilerOptions": {
+        "tsConfigPath": "libs/channel-health/tsconfig.lib.json"
+      }
     }
   }
 }
