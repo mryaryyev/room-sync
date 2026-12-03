@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { Pool, PoolClient } from 'pg';
 import type { ChannelEvent } from '@app/contracts';
 import { PG_POOL, Queryable } from '@app/database';
-import { BookingStatus, EventResult } from './booking.enum';
+import { BookingStatus, ConflictResolution, EventResult } from './booking.enum';
 import {
   BookingRecord,
   BookingTarget,
@@ -187,6 +187,45 @@ export class BookingRepository {
       start: r.start.toISOString(),
       occupiedEnd: r.end.toISOString(),
     }));
+  }
+
+  /** Room types above the given one in the same property, nearest first, at most `steps` of them. */
+  async upperTypes(roomTypeId: string, steps: number, tx: PoolClient): Promise<string[]> {
+    if (steps < 1) {
+      return [];
+    }
+    const { rows } = await tx.query<{ id: string }>(
+      `SELECT u.id FROM room_type t
+         JOIN room_type u ON u.property_id = t.property_id
+          AND u.upgrade_rank > t.upgrade_rank AND u.upgrade_rank <= t.upgrade_rank + $2
+        WHERE t.id = $1
+        ORDER BY u.upgrade_rank`,
+      [roomTypeId, steps],
+    );
+    return rows.map((r) => r.id);
+  }
+
+  /** Opens a conflict for the stay unless one is already open (counted once). */
+  async openConflict(stayId: string, tx: PoolClient): Promise<void> {
+    await tx.query(
+      `INSERT INTO conflict (stay_id, reason) VALUES ($1, 'NO_ROOM')
+       ON CONFLICT (stay_id) WHERE resolved_at IS NULL DO NOTHING`,
+      [stayId],
+    );
+  }
+
+  /** Marks the booking's open conflict as resolved; the row stays for measuring. */
+  async resolveConflict(
+    bookingId: string,
+    resolution: ConflictResolution,
+    tx: PoolClient,
+  ): Promise<void> {
+    await tx.query(
+      `UPDATE conflict c SET resolved_at = now(), resolution = $2
+         FROM stay s
+        WHERE s.channel_booking_id = $1 AND c.stay_id = s.id AND c.resolved_at IS NULL`,
+      [bookingId, resolution],
+    );
   }
 
   /** Every property; the worker starts one queue consumer per property. */

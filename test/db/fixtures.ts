@@ -12,7 +12,7 @@ export async function openTestDb(): Promise<Pool> {
 /** Empties all domain tables (keeps schema_migrations). */
 export async function resetDb(pool: Pool): Promise<void> {
   await pool.query(
-    `TRUNCATE assignment, stay, channel_event, channel_booking, channel,
+    `TRUNCATE conflict, assignment, stay, channel_event, channel_booking, channel,
               room, room_type, product, property RESTART IDENTITY CASCADE`,
   );
 }

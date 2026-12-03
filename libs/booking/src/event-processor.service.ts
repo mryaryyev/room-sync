@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { PoolClient } from 'pg';
+import { AppConfigService } from '@app/config';
 import { BookingState, ChannelEventType, ChannelMode } from '@app/contracts';
 import { withSavepoint, withTransaction } from '@app/database';
 import {
@@ -8,7 +9,7 @@ import {
   InventoryService,
   RoomUnavailableError,
 } from '@app/inventory';
-import { BookingStatus, EventResult } from './booking.enum';
+import { BookingStatus, ConflictResolution, EventResult } from './booking.enum';
 import { ChannelEventNotFoundError } from './booking.errors';
 import { BookingRepository } from './booking.repository';
 import { Footprint, ProcessOutcome, StayTarget, StoredEvent } from './booking.types';
@@ -26,6 +27,7 @@ export class EventProcessorService {
     private readonly repository: BookingRepository,
     private readonly inventory: InventoryService,
     private readonly pushes: InventoryPushService,
+    private readonly config: AppConfigService,
   ) {}
 
   /** Every property; the worker starts one queue consumer per property. */
@@ -71,6 +73,7 @@ export class EventProcessorService {
       if (booking) {
         await this.repository.updateBooking(booking.id, e.version, BookingStatus.CANCELLED, tx);
         await this.repository.releaseStay(booking.id, tx);
+        await this.repository.resolveConflict(booking.id, ConflictResolution.CANCELLED, tx);
       } else {
         // Cancel arrived before the booking: keep a tombstone so the late BOOK is STALE.
         await this.repository.insertBooking(
@@ -111,7 +114,8 @@ export class EventProcessorService {
     const previousRoom = booking ? await this.repository.releaseStay(bookingId, tx) : null;
     const stayId = await this.repository.upsertStay(bookingId, target, tx);
 
-    if (await this.assign(target, stayId, previousRoom, tx)) {
+    if (await this.assign(target, stayId, previousRoom, HoldReason.ASSIGNED, tx)) {
+      await this.repository.resolveConflict(bookingId, ConflictResolution.ASSIGNED, tx);
       return EventResult.ASSIGNED;
     }
     if (e.mode === ChannelMode.A && e.type === ChannelEventType.BOOK) {
@@ -119,25 +123,42 @@ export class EventProcessorService {
       await this.repository.deleteStay(stayId, tx);
       return EventResult.REJECTED;
     }
-    // Mode B: the guest already has a confirmation, so the stay is kept without a room.
-    this.logger.warn(`no free room for ${e.externalId} (stay ${stayId})`);
-    return EventResult.UNASSIGNED;
+    // The guest already has a confirmation (a mode B sale, or a change to an accepted booking):
+    // a room in a type up at the same price is better than an overbooking.
+    const upper = await this.repository.upperTypes(target.roomTypeId, this.config.upgradeSteps, tx);
+    for (const roomTypeId of upper) {
+      const t = { ...target, roomTypeId };
+      if (await this.assign(t, stayId, previousRoom, HoldReason.UPGRADE, tx)) {
+        await this.repository.resolveConflict(bookingId, ConflictResolution.ASSIGNED, tx);
+        return EventResult.UPGRADED;
+      }
+    }
+    // No room anywhere: keep the stay without a room and record the overbooking.
+    await this.repository.openConflict(stayId, tx);
+    this.logger.warn(`overbooking: no room for ${e.externalId} (stay ${stayId})`);
+    return EventResult.CONFLICT;
   }
 
-  /** The guest's previous room first (MODIFY keeps the room if possible), then the owner's order. */
+  /**
+   * Free rooms of the target type in the owner's order. The guest's previous room goes first,
+   * but only when it is of this type: an upgraded guest keeps the upgrade marker on MODIFY,
+   * and a regular guest is not moved up by accident.
+   */
   private async assign(
     t: StayTarget,
     stayId: string,
     previousRoom: string | null,
+    reason: HoldReason.ASSIGNED | HoldReason.UPGRADE,
     tx: PoolClient,
   ): Promise<string | null> {
     const free = await this.inventory.findFreeRooms(t.roomTypeId, t.start, t.occupiedEnd, tx);
     const ids = free.map((r) => r.id);
-    const candidates = previousRoom
-      ? [previousRoom, ...ids.filter((id) => id !== previousRoom)]
-      : ids;
+    const candidates =
+      previousRoom && ids.includes(previousRoom)
+        ? [previousRoom, ...ids.filter((id) => id !== previousRoom)]
+        : ids;
     for (const roomId of candidates) {
-      if (await this.tryHold(roomId, t, stayId, tx)) {
+      if (await this.tryHold(roomId, t, stayId, reason, tx)) {
         return roomId;
       }
     }
@@ -149,6 +170,7 @@ export class EventProcessorService {
     roomId: string,
     t: StayTarget,
     stayId: string,
+    reason: HoldReason.ASSIGNED | HoldReason.UPGRADE,
     tx: PoolClient,
   ): Promise<boolean> {
     try {
@@ -158,7 +180,7 @@ export class EventProcessorService {
             roomId,
             start: t.start,
             occupiedEnd: t.occupiedEnd,
-            reason: HoldReason.ASSIGNED,
+            reason,
             stayId,
           },
           tx,
