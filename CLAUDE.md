@@ -10,6 +10,7 @@ Full rules: `docs/architecture.md`.
 docker compose up -d          # postgres:16 + redis:7 for local development
 npm ci
 npm run build && npm run cli -- migrate   # migrations run from ./migrations (cwd)
+npm run cli -- seed           # demo property; start the worker after it (it reads properties at startup)
 npm run lint                  # tsc --noEmit + eslint + prettier --check
 npm run build
 npm test                      # unit tests, no database
@@ -41,7 +42,10 @@ Dev scripts (`start:dev*`) read `.env`; prod scripts (`start:prod*`) set
 
 - Lock the room row (`SELECT … FOR UPDATE`) before inserting a hold. Concurrent inserts
   against the same `EXCLUDE` constraint can deadlock and wait `deadlock_timeout` (1 s).
-- Use a `SAVEPOINT` per room attempt inside an event transaction.
+- Use a `SAVEPOINT` per room attempt inside an event transaction (`withSavepoint`).
+- The room-row lock matters once released holds pile up on a range: without it, concurrent
+  holds deadlock (`inventory.db-spec`: "stays fast after many holds were released").
+- BullMQ jobs survive in Redis between test runs; `intake.db-spec` empties the queues first.
 - Repository methods take an optional `PoolClient`; pass it to stay in the caller's transaction.
 - Unit tests must not need env: `AppConfigModule.forRoot()` validates only when an app module is built.
 - One BullMQ queue per property with concurrency 1; ordering depends on it.
