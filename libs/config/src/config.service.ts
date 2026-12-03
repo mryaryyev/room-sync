@@ -30,4 +30,8 @@ export class AppConfigService {
   get channelPushBaseUrl(): string {
     return this.config.get('CHANNEL_PUSH_BASE_URL', { infer: true });
   }
+
+  get upgradeSteps(): number {
+    return this.config.get('UPGRADE_STEPS', { infer: true });
+  }
 }
