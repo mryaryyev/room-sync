@@ -1,0 +1,47 @@
+import { ConfigValidationError, validateConfig } from '@app/config';
+
+const valid = {
+  DATABASE_URL: 'postgres://u:p@localhost:5432/db',
+  REDIS_URL: 'redis://localhost:6379',
+};
+
+describe('validateConfig', () => {
+  it('accepts a complete environment and fills defaults', () => {
+    expect(validateConfig(valid)).toEqual({
+      NODE_ENV: 'development',
+      PORT: 3000,
+      DATABASE_URL: valid.DATABASE_URL,
+      REDIS_URL: valid.REDIS_URL,
+    });
+  });
+
+  it('parses PORT as a number', () => {
+    expect(validateConfig({ ...valid, PORT: '8080' }).PORT).toBe(8080);
+  });
+
+  it('lists every missing value in one error', () => {
+    const error = (() => {
+      try {
+        validateConfig({});
+      } catch (e) {
+        return e;
+      }
+    })();
+    expect(error).toBeInstanceOf(ConfigValidationError);
+    expect((error as ConfigValidationError).problems).toEqual([
+      'DATABASE_URL is required',
+      'REDIS_URL is required',
+    ]);
+  });
+
+  it('rejects a URL with the wrong scheme', () => {
+    expect(() => validateConfig({ ...valid, DATABASE_URL: 'mysql://x' })).toThrow(
+      'DATABASE_URL must start with postgres:// or postgresql://',
+    );
+  });
+
+  it('rejects an invalid PORT', () => {
+    expect(() => validateConfig({ ...valid, PORT: 'abc' })).toThrow('PORT must be an integer');
+    expect(() => validateConfig({ ...valid, PORT: '70000' })).toThrow('PORT must be an integer');
+  });
+});
