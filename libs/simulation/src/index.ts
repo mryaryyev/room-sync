@@ -1,3 +1,5 @@
+export * from './channel-view';
+export * from './channel-views.service';
 export * from './clock';
 export * from './plan-generator';
 export * from './rng';

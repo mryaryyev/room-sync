@@ -28,6 +28,7 @@ export async function sendAll(plan: PlannedEvent[], opts: SendOptions): Promise<
     sold: 0,
     refused: 0,
     retries: 0,
+    closedByView: 0,
   };
   // Mode A bookings that were refused: the channel never sold them, so it sends nothing more.
   const refused = new Set<string>();
@@ -43,6 +44,19 @@ export async function sendAll(plan: PlannedEvent[], opts: SendOptions): Promise<
     // First the moment of the sale (compressed), then the notification delay (real ms).
     await until(creationTime(p, opts.speed));
     if (refused.has(key)) {
+      report.byResult.SKIPPED += 1;
+      return;
+    }
+    // A mode B channel checks its own view at the moment of the sale.
+    if (
+      opts.views &&
+      p.mode === ChannelMode.B &&
+      isNewBook &&
+      p.event.booking &&
+      opts.views(p.channel).isClosed(p.event.booking)
+    ) {
+      refused.add(key); // never sold: nothing more is sent for this booking
+      report.closedByView += 1;
       report.byResult.SKIPPED += 1;
       return;
     }

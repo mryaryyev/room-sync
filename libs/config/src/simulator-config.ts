@@ -10,6 +10,10 @@ export interface SimulatorConfig {
   SIM_DAYS: number;
   SIM_BOOKINGS_PER_DAY: number;
   SIM_SPEED: number;
+  /** on: channels receive inventory updates and stop selling closed types. off: no sync. */
+  SIM_SYNC: 'on' | 'off';
+  /** Port where the simulated channels receive inventory updates. */
+  SIM_PUSH_PORT: number;
 }
 
 const DEFAULTS: SimulatorConfig = {
@@ -18,6 +22,8 @@ const DEFAULTS: SimulatorConfig = {
   SIM_DAYS: 14,
   SIM_BOOKINGS_PER_DAY: 40,
   SIM_SPEED: 7200,
+  SIM_SYNC: 'on',
+  SIM_PUSH_PORT: 4100,
 };
 
 /** Every value is optional; a given value must be valid. All problems are listed at once. */
@@ -25,7 +31,9 @@ export function validateSimulatorConfig(raw: Record<string, unknown>): Simulator
   const problems: string[] = [];
   const given = (name: keyof SimulatorConfig) => raw[name] !== undefined && raw[name] !== '';
 
-  const positiveInt = (name: Exclude<keyof SimulatorConfig, 'SIM_TARGET_URL'>): number => {
+  const positiveInt = (
+    name: Exclude<keyof SimulatorConfig, 'SIM_TARGET_URL' | 'SIM_SYNC'>,
+  ): number => {
     if (!given(name)) {
       return DEFAULTS[name];
     }
@@ -44,13 +52,28 @@ export function validateSimulatorConfig(raw: Record<string, unknown>): Simulator
     }
   }
 
+  let sync = DEFAULTS.SIM_SYNC;
+  if (given('SIM_SYNC')) {
+    const value = String(raw.SIM_SYNC);
+    if (value === 'on' || value === 'off') {
+      sync = value;
+    } else {
+      problems.push('SIM_SYNC must be on or off');
+    }
+  }
+
   const config: SimulatorConfig = {
     SIM_TARGET_URL: url.replace(/\/+$/, ''),
     SIM_SEED: positiveInt('SIM_SEED'),
     SIM_DAYS: positiveInt('SIM_DAYS'),
     SIM_BOOKINGS_PER_DAY: positiveInt('SIM_BOOKINGS_PER_DAY'),
     SIM_SPEED: positiveInt('SIM_SPEED'),
+    SIM_SYNC: sync,
+    SIM_PUSH_PORT: positiveInt('SIM_PUSH_PORT'),
   };
+  if (config.SIM_PUSH_PORT > 65535) {
+    problems.push('SIM_PUSH_PORT must be at most 65535');
+  }
   if (problems.length > 0) {
     throw new ConfigValidationError(problems);
   }
@@ -79,6 +102,14 @@ export class SimulatorConfigService {
 
   get speed(): number {
     return this.config.get('SIM_SPEED', { infer: true });
+  }
+
+  get sync(): boolean {
+    return this.config.get('SIM_SYNC', { infer: true }) === 'on';
+  }
+
+  get pushPort(): number {
+    return this.config.get('SIM_PUSH_PORT', { infer: true });
   }
 }
 
