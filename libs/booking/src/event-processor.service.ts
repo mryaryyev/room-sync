@@ -1,0 +1,189 @@
+import { Injectable, Logger } from '@nestjs/common';
+import type { PoolClient } from 'pg';
+import { BookingState, ChannelEventType, ChannelMode } from '@app/contracts';
+import { withSavepoint, withTransaction } from '@app/database';
+import {
+  HoldReason,
+  InvalidStayRequestError,
+  InventoryService,
+  RoomUnavailableError,
+} from '@app/inventory';
+import { BookingStatus, EventResult } from './booking.enum';
+import { ChannelEventNotFoundError } from './booking.errors';
+import { BookingRepository } from './booking.repository';
+import { StayTarget, StoredEvent } from './booking.types';
+
+/**
+ * Applies one stored channel event to bookings, stays and room assignments, in a single
+ * transaction. Called by the worker, one event at a time per property.
+ */
+@Injectable()
+export class EventProcessorService {
+  private readonly logger = new Logger(EventProcessorService.name);
+
+  constructor(
+    private readonly repository: BookingRepository,
+    private readonly inventory: InventoryService,
+  ) {}
+
+  /** Every property; the worker starts one queue consumer per property. */
+  propertyIds(): Promise<string[]> {
+    return this.repository.propertyIds();
+  }
+
+  /** Idempotent: an event that was already processed returns its stored result. */
+  process(eventId: string): Promise<EventResult> {
+    return withTransaction(this.repository.pool, async (tx) => {
+      const event = await this.repository.lockEvent(eventId, tx);
+      if (!event) {
+        throw new ChannelEventNotFoundError(eventId);
+      }
+      if (event.result) {
+        return event.result;
+      }
+      const result = await this.apply(event, tx);
+      await this.repository.markProcessed(eventId, result, tx);
+      return result;
+    });
+  }
+
+  private async apply(e: StoredEvent, tx: PoolClient): Promise<EventResult> {
+    const booking = await this.repository.lockBooking(e.channelId, e.externalId, tx);
+    if (booking && e.version <= booking.version) {
+      return EventResult.STALE;
+    }
+
+    if (e.type === ChannelEventType.CANCEL) {
+      if (booking) {
+        await this.repository.updateBooking(booking.id, e.version, BookingStatus.CANCELLED, tx);
+        await this.repository.releaseStay(booking.id, tx);
+      } else {
+        // Cancel arrived before the booking: keep a tombstone so the late BOOK is STALE.
+        await this.repository.insertBooking(
+          e.channelId,
+          e.externalId,
+          e.version,
+          BookingStatus.CANCELLED,
+          tx,
+        );
+      }
+      return EventResult.CANCELLED;
+    }
+
+    if (booking && booking.status !== BookingStatus.ACTIVE) {
+      // A newer change to a cancelled or refused booking: nothing to sell.
+      await this.repository.updateBooking(booking.id, e.version, booking.status, tx);
+      return EventResult.STALE;
+    }
+
+    const target = await this.resolveTarget(e.propertyId, e.payload.booking, tx);
+    if (!target) {
+      return EventResult.INVALID;
+    }
+
+    let bookingId: string;
+    if (booking) {
+      bookingId = booking.id;
+      await this.repository.updateBooking(bookingId, e.version, BookingStatus.ACTIVE, tx);
+    } else {
+      bookingId = await this.repository.insertBooking(
+        e.channelId,
+        e.externalId,
+        e.version,
+        BookingStatus.ACTIVE,
+        tx,
+      );
+    }
+    const previousRoom = booking ? await this.repository.releaseStay(bookingId, tx) : null;
+    const stayId = await this.repository.upsertStay(bookingId, target, tx);
+
+    if (await this.assign(target, stayId, previousRoom, tx)) {
+      return EventResult.ASSIGNED;
+    }
+    if (e.mode === ChannelMode.A && e.type === ChannelEventType.BOOK) {
+      await this.repository.updateBooking(bookingId, e.version, BookingStatus.REJECTED, tx);
+      await this.repository.deleteStay(stayId, tx);
+      return EventResult.REJECTED;
+    }
+    // Mode B: the guest already has a confirmation, so the stay is kept without a room.
+    this.logger.warn(`no free room for ${e.externalId} (stay ${stayId})`);
+    return EventResult.UNASSIGNED;
+  }
+
+  /** The guest's previous room first (MODIFY keeps the room if possible), then the owner's order. */
+  private async assign(
+    t: StayTarget,
+    stayId: string,
+    previousRoom: string | null,
+    tx: PoolClient,
+  ): Promise<string | null> {
+    const free = await this.inventory.findFreeRooms(t.roomTypeId, t.start, t.occupiedEnd, tx);
+    const ids = free.map((r) => r.id);
+    const candidates = previousRoom
+      ? [previousRoom, ...ids.filter((id) => id !== previousRoom)]
+      : ids;
+    for (const roomId of candidates) {
+      if (await this.tryHold(roomId, t, stayId, tx)) {
+        return roomId;
+      }
+    }
+    return null;
+  }
+
+  /** A failed INSERT aborts the transaction, so each attempt runs inside a savepoint. */
+  private async tryHold(
+    roomId: string,
+    t: StayTarget,
+    stayId: string,
+    tx: PoolClient,
+  ): Promise<boolean> {
+    try {
+      await withSavepoint(tx, 'hold', () =>
+        this.inventory.hold(
+          {
+            roomId,
+            start: t.start,
+            occupiedEnd: t.occupiedEnd,
+            reason: HoldReason.ASSIGNED,
+            stayId,
+          },
+          tx,
+        ),
+      );
+      return true;
+    } catch (error) {
+      if (error instanceof RoomUnavailableError) {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  /** Room type, product and instants for the booking state; null if it cannot be sold. */
+  private async resolveTarget(
+    propertyId: string,
+    state: BookingState | undefined,
+    tx: PoolClient,
+  ): Promise<StayTarget | null> {
+    if (!state) {
+      return null;
+    }
+    const target = await this.repository.findTarget(propertyId, state.roomType, state.product, tx);
+    if (!target) {
+      return null;
+    }
+    try {
+      const range = await this.inventory.resolveRange(
+        target.productId,
+        { date: state.date, nights: state.nights, startTime: state.startTime },
+        tx,
+      );
+      return { ...target, ...range };
+    } catch (error) {
+      if (error instanceof InvalidStayRequestError) {
+        return null;
+      }
+      throw error;
+    }
+  }
+}

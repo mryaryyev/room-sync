@@ -2,7 +2,7 @@
 
 Time-range room inventory for small hotels and motels that sell the same room by the hour and overnight, with bookings coming in from several sales channels.
 
-Status: time-range inventory (rooms, products, holds) and a seeded sales-channel simulator. Booking intake and channel sync are added step by step.
+Status: time-range inventory, a seeded sales-channel simulator, and booking intake (idempotent, ordered per property). Channel sync is added step by step.
 
 ## Layout
 
@@ -12,10 +12,11 @@ NestJS monorepo. All apps share one PostgreSQL and one Redis. Architecture rules
 apps/
   room-sync-api/      HTTP: REST for channel events, GraphQL for reads, GET /health
   room-sync-worker/   background process: queue processors and scheduled jobs (no HTTP port)
-  room-sync-cli/      one-shot commands: migrate, health
+  room-sync-cli/      one-shot commands: migrate, seed, health
   ota-simulator/      fake sales channels that send booking events to the API over HTTP
 libs/
-  common/             Message enum, logging interceptor, domain error filter
+  booking/            channel event intake: inbox, per-property queue, event processor
+  common/             Message enum, logging interceptor, domain error filter, validation
   config/             typed, validated settings; apps stop at startup on missing values
   contracts/          channel event shape shared by the API and the simulator
   database/           PostgreSQL pool, Redis client, health check, migration runner
@@ -42,10 +43,14 @@ cp .env.example .env
 docker compose up -d
 npm ci
 npm run build && npm run cli -- migrate
+npm run cli -- seed        # demo motel: 30 rooms, channels ota-a, ota-b1, ota-b2
 npm run start:dev          # API on :3000
 npm run start:dev:worker   # worker, in a second terminal
 curl localhost:3000/health # {"ok":true,"db":"up","redis":"up"}
+npm run start:dev:sim      # simulator: sends 14 days of channel events to the API
 ```
+
+The worker reads the properties at startup: run `seed` before starting it, and restart it after adding a property.
 
 GraphQL: `POST /graphql` with `{ health { ok db redis } }`.
 
@@ -79,6 +84,7 @@ Development scripts read `.env`. Production scripts (`start:prod*`, `cli:prod`) 
 | `npm run test:db` | Integration tests; needs `DATABASE_URL` and `REDIS_URL` |
 | `npm run start:prod` / `npm run start:prod:worker` | Run the built API / worker in production mode |
 | `npm run cli -- migrate` | Built CLI: apply pending migrations from `./migrations` (`cli:prod -- migrate` in production) |
+| `npm run cli -- seed` | Built CLI: create the demo property on an empty database (skips otherwise) |
 | `npm run cli -- health` | Built CLI: exit code 0 when PostgreSQL and Redis answer |
 | `npm run start:dev:sim` / `npm run start:sim` | Run the simulator (dev / built) |
 
@@ -91,6 +97,30 @@ EXCLUDE USING gist (room_id WITH =, occupied WITH &&) WHERE (active)
 ```
 
 Local times are converted to instants in PostgreSQL with the property's time zone. Cancelled holds stay as inactive rows for history. A hold first locks the room row (`FOR UPDATE`) so concurrent holds on one room queue instead of deadlocking in the exclusion index.
+
+## Booking intake
+
+Channels post their booking events to `POST /channels/:code/events`. Each event carries the booking's full state and a version that grows with every change.
+
+| Answer | When |
+|---|---|
+| `200 ACCEPTED` | Stored and queued |
+| `200 DUPLICATE` | The same (channel, booking, version) was received before |
+| `409 REJECTED` | Mode A only: no room of the type is free, so the channel must not sell. A retry gets 409 again |
+| `400` / `404` | Malformed event / unknown channel |
+| `503` | Mode A only: the decision was not ready within 5 s; the event is stored, the channel retries |
+
+```
+API: validate → INSERT channel_event ... ON CONFLICT DO NOTHING (inbox) → queue per property
+worker (one event at a time per property, one transaction):
+  lock event and booking → older version? STALE
+  CANCEL → free the room (or keep a tombstone if the booking never arrived)
+  BOOK / MODIFY → stay (type + time range) → the previous room first, then free rooms
+                  in the owner's order, each attempt in a SAVEPOINT
+  no room → mode A: REJECTED · mode B: UNASSIGNED (the guest already has a confirmation)
+```
+
+Retries are harmless at every step: the inbox has a unique key, and a job that runs again returns the stored result.
 
 ## Channel simulator
 

@@ -10,4 +10,8 @@ export enum Message {
   ROOM_UNAVAILABLE = 'The room is not available for the requested time',
   PRODUCT_NOT_FOUND = 'The product was not found',
   INVALID_STAY_REQUEST = 'The requested date or time cannot be booked for this product',
+
+  // Booking intake
+  CHANNEL_NOT_FOUND = 'The sales channel is not known',
+  DECISION_PENDING = 'The booking is stored but not decided yet, send it again',
 }

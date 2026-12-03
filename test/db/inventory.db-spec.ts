@@ -66,9 +66,19 @@ describe('Time-range inventory (real PostgreSQL)', () => {
     const room = motel.standardRooms[0];
     const day = await hourly('2026-12-03', '10:00'); // 10:00–14:00, cleaning until 14:30
     const night = await overnight('2026-12-03'); // 20:00–next day 12:00
-    await inventory.hold({ roomId: room, ...day, reason: HoldReason.ASSIGNED });
+    await inventory.hold({
+      roomId: room,
+      ...day,
+      reason: HoldReason.ASSIGNED,
+      stayId: await motel.newStay(),
+    });
     await expect(
-      inventory.hold({ roomId: room, ...night, reason: HoldReason.ASSIGNED }),
+      inventory.hold({
+        roomId: room,
+        ...night,
+        reason: HoldReason.ASSIGNED,
+        stayId: await motel.newStay(),
+      }),
     ).resolves.toBeDefined();
   });
 
@@ -78,6 +88,7 @@ describe('Time-range inventory (real PostgreSQL)', () => {
       roomId: room,
       ...(await hourly('2026-12-03', '10:00')),
       reason: HoldReason.ASSIGNED,
+      stayId: await motel.newStay(),
     });
 
     // 14:00 start: inside the 14:00–14:30 cleaning buffer.
@@ -86,6 +97,7 @@ describe('Time-range inventory (real PostgreSQL)', () => {
         roomId: room,
         ...(await hourly('2026-12-03', '14:00')),
         reason: HoldReason.ASSIGNED,
+        stayId: await motel.newStay(),
       }),
     ).rejects.toBeInstanceOf(RoomUnavailableError);
 
@@ -95,6 +107,7 @@ describe('Time-range inventory (real PostgreSQL)', () => {
         roomId: room,
         ...(await hourly('2026-12-03', '14:30')),
         reason: HoldReason.ASSIGNED,
+        stayId: await motel.newStay(),
       }),
     ).resolves.toBeDefined();
   });
@@ -104,23 +117,43 @@ describe('Time-range inventory (real PostgreSQL)', () => {
     const night = await overnight('2026-12-03');
     await inventory.hold({ roomId: room, ...night, reason: HoldReason.MAINTENANCE });
     await expect(
-      inventory.hold({ roomId: room, ...night, reason: HoldReason.ASSIGNED }),
+      inventory.hold({
+        roomId: room,
+        ...night,
+        reason: HoldReason.ASSIGNED,
+        stayId: await motel.newStay(),
+      }),
     ).rejects.toBeInstanceOf(RoomUnavailableError);
   });
 
   it('a released hold frees the room', async () => {
     const room = motel.standardRooms[0];
     const night = await overnight('2026-12-03');
-    const id = await inventory.hold({ roomId: room, ...night, reason: HoldReason.ASSIGNED });
+    const id = await inventory.hold({
+      roomId: room,
+      ...night,
+      reason: HoldReason.ASSIGNED,
+      stayId: await motel.newStay(),
+    });
     await inventory.release(id);
     await expect(
-      inventory.hold({ roomId: room, ...night, reason: HoldReason.ASSIGNED }),
+      inventory.hold({
+        roomId: room,
+        ...night,
+        reason: HoldReason.ASSIGNED,
+        stayId: await motel.newStay(),
+      }),
     ).resolves.toBeDefined();
   });
 
   it('finds free rooms in the owner order and counts availability per type', async () => {
     const night = await overnight('2026-12-03');
-    await inventory.hold({ roomId: motel.standardRooms[0], ...night, reason: HoldReason.ASSIGNED });
+    await inventory.hold({
+      roomId: motel.standardRooms[0],
+      ...night,
+      reason: HoldReason.ASSIGNED,
+      stayId: await motel.newStay(),
+    });
 
     const free = await inventory.findFreeRooms(motel.standardId, night.start, night.occupiedEnd);
     expect(free.map((r) => r.number)).toEqual(['202', '203']);
@@ -139,10 +172,12 @@ describe('Time-range inventory (real PostgreSQL)', () => {
   it('20 concurrent holds on one room: exactly one wins, the rest get RoomUnavailableError', async () => {
     const room = motel.standardRooms[0];
     const night = await overnight('2026-12-03');
+    const stays: string[] = [];
+    for (let i = 0; i < 20; i++) stays.push(await motel.newStay());
     const started = Date.now();
     const results = await Promise.allSettled(
-      Array.from({ length: 20 }, () =>
-        inventory.hold({ roomId: room, ...night, reason: HoldReason.ASSIGNED }),
+      stays.map((stayId) =>
+        inventory.hold({ roomId: room, ...night, reason: HoldReason.ASSIGNED, stayId }),
       ),
     );
     const won = results.filter((r) => r.status === 'fulfilled');
@@ -162,6 +197,31 @@ describe('Time-range inventory (real PostgreSQL)', () => {
     expect(rows[0].n).toBe(1);
   });
 
+  it('stays fast after many holds were released on the same room and range', async () => {
+    // Released holds stay as inactive rows; their old index entries make concurrent inserts
+    // wait on each other. Without the room-row lock this deadlocks (40P01 after 1 s each).
+    const room = motel.standardRooms[0];
+    const night = await overnight('2026-12-03');
+    for (let i = 0; i < 20; i++) {
+      const id = await inventory.hold({ roomId: room, ...night, reason: HoldReason.MAINTENANCE });
+      await inventory.release(id);
+    }
+    for (let round = 0; round < 5; round++) {
+      const stays: string[] = [];
+      for (let i = 0; i < 10; i++) stays.push(await motel.newStay());
+      const started = Date.now();
+      const results = await Promise.allSettled(
+        stays.map((stayId) =>
+          inventory.hold({ roomId: room, ...night, reason: HoldReason.ASSIGNED, stayId }),
+        ),
+      );
+      expect(Date.now() - started).toBeLessThan(1000);
+      const won = results.find((r) => r.status === 'fulfilled') as PromiseFulfilledResult<string>;
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      await inventory.release(won.value);
+    }
+  });
+
   it('check-then-insert without the constraint would double-book: both readers see the room free', async () => {
     // Two concurrent requests read availability before either writes.
     const night = await overnight('2026-12-03');
@@ -171,9 +231,10 @@ describe('Time-range inventory (real PostgreSQL)', () => {
     ]);
     expect(a[0].id).toBe(b[0].id); // both would pick the same room
 
+    const [stayA, stayB] = [await motel.newStay(), await motel.newStay()];
     const holds = await Promise.allSettled([
-      inventory.hold({ roomId: a[0].id, ...night, reason: HoldReason.ASSIGNED }),
-      inventory.hold({ roomId: b[0].id, ...night, reason: HoldReason.ASSIGNED }),
+      inventory.hold({ roomId: a[0].id, ...night, reason: HoldReason.ASSIGNED, stayId: stayA }),
+      inventory.hold({ roomId: b[0].id, ...night, reason: HoldReason.ASSIGNED, stayId: stayB }),
     ]);
     // The database, not the read, decides: one of them is rejected.
     expect(holds.filter((h) => h.status === 'fulfilled')).toHaveLength(1);

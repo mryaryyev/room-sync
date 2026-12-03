@@ -24,3 +24,23 @@ export async function withTransaction<T>(
     client.release();
   }
 }
+
+/**
+ * Runs `work` inside a savepoint of an open transaction. On error, rolls back to the
+ * savepoint and rethrows: the transaction stays usable (a failed statement would abort it).
+ */
+export async function withSavepoint<T>(
+  tx: PoolClient,
+  name: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  await tx.query(`SAVEPOINT ${name}`);
+  try {
+    const result = await work();
+    await tx.query(`RELEASE SAVEPOINT ${name}`);
+    return result;
+  } catch (error) {
+    await tx.query(`ROLLBACK TO SAVEPOINT ${name}`);
+    throw error;
+  }
+}

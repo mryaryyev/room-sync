@@ -99,6 +99,15 @@
       "compilerOptions": {
         "tsConfigPath": "libs/simulation/tsconfig.lib.json"
       }
+    },
+    "booking": {
+      "type": "library",
+      "root": "libs/booking",
+      "entryFile": "index",
+      "sourceRoot": "libs/booking/src",
+      "compilerOptions": {
+        "tsConfigPath": "libs/booking/tsconfig.lib.json"
+      }
     }
   }
 }
