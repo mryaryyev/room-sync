@@ -53,7 +53,7 @@ export async function sendAll(plan: PlannedEvent[], opts: SendOptions): Promise<
       p.mode === ChannelMode.B &&
       isNewBook &&
       p.event.booking &&
-      opts.views(p.channel).isClosed(p.event.booking)
+      opts.views(p.channel).isClosed(p.event.booking, opts.modeBKeepFree ?? 0)
     ) {
       refused.add(key); // never sold: nothing more is sent for this booking
       report.closedByView += 1;

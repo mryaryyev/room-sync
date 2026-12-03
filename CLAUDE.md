@@ -16,6 +16,7 @@ npm run build
 npm test                      # unit tests, no database
 npm run test:db               # needs postgres + redis (DATABASE_URL, REDIS_URL)
 npm run start:dev:sim         # OTA simulator → SIM_TARGET_URL (default http://localhost:3000)
+npm run measure               # after build; ~30 min; writes docs/measurements.md (MEASURE_* env for small runs)
 ```
 
 Dev scripts (`start:dev*`) read `.env`; prod scripts (`start:prod*`) set
@@ -56,6 +57,8 @@ Dev scripts (`start:dev*`) read `.env`; prod scripts (`start:prod*`) set
   directly after commit.
 - `seed` stores `push_url` from `CHANNEL_PUSH_BASE_URL`; `intake.db-spec` sets it to NULL and
   points one channel at a test server only inside a test (failed pushes retry in the background).
+- `measure` starts a fresh simulator app per run: channels apply updates 0–3 s late, and
+  `ChannelViewsService.reset()` does not cancel those pending timers.
 - The simulator compresses sale times by `speed`, but network and processing delays stay in real milliseconds.
 - `overrides` pins `ws ^8.23.1` and `@graphql-tools/utils ^12.1.0`; Apollo on Express 5
   needs `@as-integrations/express5`.

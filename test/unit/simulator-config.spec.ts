@@ -10,7 +10,15 @@ describe('validateSimulatorConfig', () => {
       SIM_SPEED: 7200,
       SIM_SYNC: 'on',
       SIM_PUSH_PORT: 4100,
+      SIM_MODE_B_KEEP_FREE: 0,
     });
+  });
+
+  it('SIM_MODE_B_KEEP_FREE is 0 or more', () => {
+    expect(validateSimulatorConfig({ SIM_MODE_B_KEEP_FREE: '1' }).SIM_MODE_B_KEEP_FREE).toBe(1);
+    expect(() => validateSimulatorConfig({ SIM_MODE_B_KEEP_FREE: '-1' })).toThrow(
+      'SIM_MODE_B_KEEP_FREE must be a non-negative integer',
+    );
   });
 
   it('SIM_SYNC is on or off; SIM_PUSH_PORT is a port', () => {

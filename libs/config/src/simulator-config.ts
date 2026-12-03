@@ -14,6 +14,8 @@ export interface SimulatorConfig {
   SIM_SYNC: 'on' | 'off';
   /** Port where the simulated channels receive inventory updates. */
   SIM_PUSH_PORT: number;
+  /** Last room protection: mode B channels stop selling a type at this many free rooms (0 = off). */
+  SIM_MODE_B_KEEP_FREE: number;
 }
 
 const DEFAULTS: SimulatorConfig = {
@@ -24,6 +26,7 @@ const DEFAULTS: SimulatorConfig = {
   SIM_SPEED: 7200,
   SIM_SYNC: 'on',
   SIM_PUSH_PORT: 4100,
+  SIM_MODE_B_KEEP_FREE: 0,
 };
 
 /** Every value is optional; a given value must be valid. All problems are listed at once. */
@@ -32,7 +35,7 @@ export function validateSimulatorConfig(raw: Record<string, unknown>): Simulator
   const given = (name: keyof SimulatorConfig) => raw[name] !== undefined && raw[name] !== '';
 
   const positiveInt = (
-    name: Exclude<keyof SimulatorConfig, 'SIM_TARGET_URL' | 'SIM_SYNC'>,
+    name: Exclude<keyof SimulatorConfig, 'SIM_TARGET_URL' | 'SIM_SYNC' | 'SIM_MODE_B_KEEP_FREE'>,
   ): number => {
     if (!given(name)) {
       return DEFAULTS[name];
@@ -40,6 +43,17 @@ export function validateSimulatorConfig(raw: Record<string, unknown>): Simulator
     const value = Number(raw[name]);
     if (!Number.isInteger(value) || value < 1) {
       problems.push(`${name} must be a positive integer`);
+    }
+    return value;
+  };
+
+  const nonNegativeInt = (name: 'SIM_MODE_B_KEEP_FREE'): number => {
+    if (!given(name)) {
+      return DEFAULTS[name];
+    }
+    const value = Number(raw[name]);
+    if (!Number.isInteger(value) || value < 0) {
+      problems.push(`${name} must be a non-negative integer`);
     }
     return value;
   };
@@ -70,6 +84,7 @@ export function validateSimulatorConfig(raw: Record<string, unknown>): Simulator
     SIM_SPEED: positiveInt('SIM_SPEED'),
     SIM_SYNC: sync,
     SIM_PUSH_PORT: positiveInt('SIM_PUSH_PORT'),
+    SIM_MODE_B_KEEP_FREE: nonNegativeInt('SIM_MODE_B_KEEP_FREE'),
   };
   if (config.SIM_PUSH_PORT > 65535) {
     problems.push('SIM_PUSH_PORT must be at most 65535');
@@ -110,6 +125,10 @@ export class SimulatorConfigService {
 
   get pushPort(): number {
     return this.config.get('SIM_PUSH_PORT', { infer: true });
+  }
+
+  get modeBKeepFree(): number {
+    return this.config.get('SIM_MODE_B_KEEP_FREE', { infer: true });
   }
 }
 
