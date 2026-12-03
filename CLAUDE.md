@@ -26,7 +26,7 @@ Dev scripts (`start:dev*`) read `.env`; prod scripts (`start:prod*`) set
 
 - `apps/<app>/src/components/<feature>/` — module + controller/resolver/processor + `dto/`
 - `libs/<domain>/src/` — `module`, `service` (rules), `repository` (all SQL), `errors`, `types`, `index.ts`
-- Libraries: `common`, `config`, `database`, `inventory`, `booking`, `channel-health`, `contracts`, `simulation`
+- Libraries: `common`, `config`, `database`, `inventory`, `booking`, `channel-health`, `read-model`, `contracts`, `simulation`
 - `migrations/NNN_name.sql` — raw SQL, applied in order by `room-sync-cli migrate`; never edit an applied file, add a new one
 - `test/unit/`, `test/db/` — Jest; db specs run with `--runInBand`
 
@@ -63,6 +63,10 @@ Dev scripts (`start:dev*`) read `.env`; prod scripts (`start:prod*`) set
   every worker. A channel with `probe_url` is never judged on silence; missing bookings are
   judged only on a successful probe, and a failed one keeps the last known list.
 - `seed` also stores `probe_url`; `intake.db-spec` sets it to NULL like `push_url`.
+- `ReadModelService.rooms(id, at)` takes the moment as a parameter; status is derived, not stored.
+- `InventorySignalService.changes()` returns a hand-written iterator, not an async generator: a
+  generator waiting for a value cannot be closed, so an unsubscribed client would leak a listener.
+- `graphql-ws` is pinned to the version `@nestjs/graphql` uses; tests use Node 22's built-in `WebSocket`.
 - `measure` starts a fresh simulator app per run: channels apply updates 0–3 s late, and
   `ChannelViewsService.reset()` does not cancel those pending timers.
 - The simulator compresses sale times by `speed`, but network and processing delays stay in real milliseconds.

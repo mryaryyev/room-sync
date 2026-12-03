@@ -15,6 +15,10 @@ export enum Message {
   CHANNEL_NOT_FOUND = 'The sales channel is not known',
   DECISION_PENDING = 'The booking is stored but not decided yet, send it again',
 
+  // Dashboard reads
+  PROPERTY_NOT_FOUND = 'The property was not found',
+  INVALID_TIME_RANGE = 'The time range must start before it ends and be at most 31 days long',
+
   // Simulator
   SIMULATED_CHANNEL_DOWN = 'This simulated channel does not accept inventory updates',
 }

@@ -4,6 +4,7 @@ import { Test } from '@nestjs/testing';
 import { Queue } from 'bullmq';
 import { Server, createServer } from 'node:http';
 import { AddressInfo } from 'node:net';
+import { createClient } from 'graphql-ws';
 import { Pool } from 'pg';
 import request from 'supertest';
 import {
@@ -499,6 +500,78 @@ describe('Intake end to end: API → queue → worker → PostgreSQL', () => {
     } finally {
       await pool.query('UPDATE channel SET probe_url = NULL');
       await simulator.close();
+    }
+  }, 30000);
+
+  it('dashboard: a GraphQL subscriber gets a signal when the worker processes a booking; the queries show it', async () => {
+    const gql = async (query: string) =>
+      (await request(baseUrl).post('/graphql').send({ query }).expect(200)).body as {
+        data?: Record<string, unknown>;
+        errors?: { message: string; extensions: Record<string, unknown> }[];
+      };
+    const { data } = await gql('{ properties { id name } }');
+    const propertyId = (data!.properties as { id: string; name: string }[])[0].id;
+
+    const client = createClient({
+      url: `${baseUrl.replace('http', 'ws')}/graphql`,
+      webSocketImpl: WebSocket, // built into Node 22
+      retryAttempts: 0,
+    });
+    const signals: { propertyId: string; changedAt: string }[] = [];
+    const subscribed = new Promise<void>((resolve, reject) => {
+      client.on('connected', () => resolve());
+      client.on('error', reject);
+    });
+    const stop = client.subscribe<{
+      inventoryChanged: { propertyId: string; changedAt: string };
+    }>(
+      {
+        query: `subscription { inventoryChanged(propertyId: "${propertyId}") { propertyId changedAt } }`,
+      },
+      {
+        next: (m) => signals.push(m.data!.inventoryChanged),
+        error: () => undefined,
+        complete: () => undefined,
+      },
+    );
+    try {
+      await subscribed;
+      await new Promise((r) => setTimeout(r, 200)); // the server has registered the subscription
+      await post('ota-b1', book('dash-1', '2026-12-22')).expect(200);
+      await waitFor(async () => signals.length > 0, 10000);
+      expect(signals[0].propertyId).toBe(propertyId);
+
+      const timeline = await gql(
+        `{ timeline(propertyId: "${propertyId}", from: "2026-12-22T00:00:00Z", to: "2026-12-24T00:00:00Z") {
+             number segments { kind booking { channel externalId } } } }`,
+      );
+      const held = (
+        timeline.data!.timeline as {
+          number: string;
+          segments: { kind: string; booking: { externalId: string } | null }[];
+        }[]
+      ).filter((r) => r.segments.some((s) => s.booking?.externalId === 'dash-1'));
+      expect(held).toHaveLength(1);
+      expect(held[0].segments[0].kind).toBe('OVERNIGHT');
+
+      const room = held[0].number;
+      const cards = await gql(
+        `{ rooms(propertyId: "${propertyId}", at: "2026-12-23T00:00:00Z") { number status booking { externalId } } }`,
+      );
+      expect(cards.data!.rooms).toContainEqual({
+        number: room,
+        status: 'OVERNIGHT',
+        booking: { externalId: 'dash-1' },
+      });
+
+      // Errors carry the message and code only, no stack trace.
+      const missing = await gql('{ rooms(propertyId: "999999") { number } }');
+      expect(missing.errors![0].message).toBe(Message.PROPERTY_NOT_FOUND);
+      expect(missing.errors![0].extensions.code).toBe('NOT_FOUND');
+      expect(JSON.stringify(missing)).not.toContain('stacktrace');
+    } finally {
+      stop();
+      await client.dispose();
     }
   }, 30000);
 });

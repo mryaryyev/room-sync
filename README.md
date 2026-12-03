@@ -52,7 +52,7 @@ npm run start:dev:sim      # simulator: sends 14 days of channel events to the A
 
 The worker reads the properties at startup: run `seed` before starting it, and restart it after adding a property.
 
-GraphQL: `POST /graphql` with `{ health { ok db redis } }`.
+GraphQL: `POST /graphql` with `{ health { ok db redis } }`; subscriptions over WebSocket at the same path.
 
 ## Configuration
 
@@ -177,6 +177,33 @@ For channels without a probe, comparing with the same hour keeps quiet nights fr
 Assumption: a real channel offers some way to list recent bookings (an API call, or its partner pages). The simulator provides one.
 
 Not included: pulling a missing booking in from the list (backfill). The alert names it; nothing pulls it in yet. Cancellations and changes are not reconciled, only whether a booking reached us.
+
+## Dashboard reads
+
+GraphQL queries for the front desk screen. Status is derived from the holds at the asked moment, not stored:
+
+| Status | When |
+|---|---|
+| `OVERNIGHT` / `HOURLY` | A guest holds the room (product of the stay) |
+| `CLEANING` | The guest left and the stay's cleaning buffer still runs |
+| `MAINTENANCE` / `STOP_SELL` | A block |
+| `FOR_SALE` | Nothing holds the room |
+
+Assumption: cleaning is the buffer's time, not a housekeeping report.
+
+```graphql
+{ properties { id name timezone } }
+{ rooms(propertyId: "1", at: "2026-12-07T06:00:00Z") { number roomType status until booking { channel externalId } nextStartAt } }
+{ timeline(propertyId: "1", from: "2026-12-07T00:00:00Z", to: "2026-12-09T00:00:00Z") { number segments { kind start end occupiedEnd upgraded } } }
+{ conflicts(propertyId: "1", open: true, limit: 50) { booking { channel externalId } roomType start end detectedAt } }
+subscription { inventoryChanged(propertyId: "1") { changedAt } }
+```
+
+`at` defaults to now; a timeline covers at most 31 days. Every field is one SQL query; nothing nested resolves per row.
+
+Live updates: after each processed event the worker publishes the property id on the Redis channel `room-sync:inventory-changed`. Every API process subscribes and passes it to GraphQL subscribers over WebSocket (`graphql-ws`, same `/graphql` path). It is only a signal: the client fetches the queries again. A lost signal delays the screen, never the booking.
+
+Not included: authentication (read-only demo) and writes from the screen (blocking a room, moving a guest).
 
 ## Channel simulator
 
