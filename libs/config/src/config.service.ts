@@ -26,4 +26,8 @@ export class AppConfigService {
   get redisUrl(): string {
     return this.config.get('REDIS_URL', { infer: true });
   }
+
+  get channelPushBaseUrl(): string {
+    return this.config.get('CHANNEL_PUSH_BASE_URL', { infer: true });
+  }
 }

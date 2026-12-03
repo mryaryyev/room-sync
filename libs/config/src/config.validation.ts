@@ -2,6 +2,8 @@ import { ConfigValidationError } from './config.errors';
 import { AppConfig } from './config.types';
 
 const DEFAULT_PORT = 3000;
+/** The channel simulator listens here by default (SIM_PUSH_PORT). */
+const DEFAULT_CHANNEL_PUSH_BASE_URL = 'http://localhost:4100';
 
 /**
  * Turns raw environment values into a typed AppConfig.
@@ -39,11 +41,24 @@ export function validateConfig(raw: Record<string, unknown>): AppConfig {
     return parsed;
   };
 
+  const optionalHttpUrl = (name: string, fallback: string): string => {
+    const value = raw[name];
+    if (value === undefined || value === '') {
+      return fallback;
+    }
+    const text = String(value);
+    if (!/^https?:\/\//.test(text)) {
+      problems.push(`${name} must start with http:// or https://`);
+    }
+    return text.replace(/\/+$/, '');
+  };
+
   const config: AppConfig = {
     NODE_ENV: typeof raw.NODE_ENV === 'string' && raw.NODE_ENV ? raw.NODE_ENV : 'development',
     PORT: port('PORT'),
     DATABASE_URL: urlWithScheme('DATABASE_URL', ['postgres', 'postgresql']),
     REDIS_URL: urlWithScheme('REDIS_URL', ['redis', 'rediss']),
+    CHANNEL_PUSH_BASE_URL: optionalHttpUrl('CHANNEL_PUSH_BASE_URL', DEFAULT_CHANNEL_PUSH_BASE_URL),
   };
 
   if (problems.length > 0) {

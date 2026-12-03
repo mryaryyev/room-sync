@@ -4,4 +4,6 @@ export interface AppConfig {
   PORT: number;
   DATABASE_URL: string;
   REDIS_URL: string;
+  /** Base URL of the channels' inventory endpoints, used by the demo seed. */
+  CHANNEL_PUSH_BASE_URL: string;
 }
