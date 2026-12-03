@@ -67,6 +67,9 @@
   },
   "overrides": {
     "ws": "^8.23.1",
-    "@graphql-tools/utils": "^12.1.0"
+    "@graphql-tools/utils": "^12.1.0",
+    "@nestjs/cli": {
+      "glob": "^14.0.6"
+    }
   }
 }
