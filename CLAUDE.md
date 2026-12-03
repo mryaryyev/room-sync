@@ -51,6 +51,8 @@ Dev scripts (`start:dev*`) read `.env`; prod scripts (`start:prod*`) set
 - One BullMQ queue per property with concurrency 1; ordering depends on it.
 - Inventory pushes go through the outbox, written in the event's transaction. Never push
   directly after commit.
+- `seed` stores `push_url` from `CHANNEL_PUSH_BASE_URL`; `intake.db-spec` sets it to NULL and
+  points one channel at a test server only inside a test (failed pushes retry in the background).
 - The simulator compresses sale times by `speed`, but network and processing delays stay in real milliseconds.
 - `overrides` pins `ws ^8.23.1` and `@graphql-tools/utils ^12.1.0`; Apollo on Express 5
   needs `@as-integrations/express5`.

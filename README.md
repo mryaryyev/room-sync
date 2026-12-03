@@ -61,6 +61,7 @@ GraphQL: `POST /graphql` with `{ health { ok db redis } }`.
 | `DATABASE_URL` | yes | – |
 | `REDIS_URL` | yes | – |
 | `PORT` | no | `3000` |
+| `CHANNEL_PUSH_BASE_URL` | no | `http://localhost:4100`: where `seed` points the demo channels' inventory URLs (the simulator) |
 
 The simulator needs no database. Its settings, all optional:
 
@@ -71,6 +72,8 @@ The simulator needs no database. Its settings, all optional:
 | `SIM_DAYS` | `14` | Days of sales |
 | `SIM_BOOKINGS_PER_DAY` | `40` | New bookings per day |
 | `SIM_SPEED` | `7200` | Simulated ms per real ms (one day ≈ 12 s) |
+| `SIM_SYNC` | `on` | `off`: channels ignore inventory updates (baseline for measuring) |
+| `SIM_PUSH_PORT` | `4100` | Port where the channels receive inventory updates |
 
 Development scripts read `.env`. Production scripts (`start:prod*`, `cli:prod`) set `NODE_ENV=production` and read only `.env.production`. Real environment variables win over the file. A missing or invalid value stops the app at startup with a list of every problem.
 
@@ -122,12 +125,25 @@ worker (one event at a time per property, one transaction):
 
 Retries are harmless at every step: the inbox has a unique key, and a job that runs again returns the stored result.
 
+## Inventory updates to channels
+
+After every change the channels learn how many rooms of the type are free for the affected range (`POST <push_url>` with `{ roomType, start, end, free }`), both for the old range and the new one.
+
+```
+worker, in the event's transaction: process → count free rooms → INSERT inventory_push (one per channel)
+after commit: queue inventory-push (job id = push-<id>) → POST, 3 s timeout, 5 attempts with backoff
+every 10 s: re-queue rows still undelivered after 5 s (the worker stopped between commit and queue)
+```
+
+The rows are an outbox: an update cannot be lost between the commit and the queue, and `delivered_at − received_at` measures how long the channels stayed unaware. A channel without `push_url` gets no updates.
+
 ## Channel simulator
 
 There is no real sales channel to connect to, so `ota-simulator` produces the traffic that causes overbooking. It plans every message first from a seed, then replays the plan over HTTP (`POST /channels/:code/events`).
 
 - Three channels: one **mode A** (asks before selling; a `409 REJECTED` means it does not sell) and two **mode B** (sell first, notify 0–5 s later).
 - Bookings, changes and cancellations; 5% duplicate deliveries and 2% out-of-order ones; 5xx and network errors are retried 3 times with backoff.
+- With `SIM_SYNC=on` the channels receive inventory updates on `SIM_PUSH_PORT` and apply them after their own 0–3 s lag; a mode B channel does not sell a range its view shows as full.
 - Two clocks: sale times are compressed by `SIM_SPEED`, network and notification delays stay in real milliseconds. Compressing the delays too would make races between channels disappear.
 
 The default scenario is 676 messages over 14 days and takes about 3 minutes.
