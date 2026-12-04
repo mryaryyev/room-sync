@@ -80,6 +80,7 @@ The simulator needs no database. Its settings, all optional:
 |---|---|---|
 | `SIM_TARGET_URL` | `http://localhost:3000` | API that receives the events |
 | `SIM_SEED` | `42` | Same seed, same messages |
+| `SIM_START_DATE` | `2026-12-07` | First day of sales (YYYY-MM-DD, property time); fixed so runs repeat |
 | `SIM_DAYS` | `14` | Days of sales |
 | `SIM_BOOKINGS_PER_DAY` | `40` | New bookings per day |
 | `SIM_SPEED` | `7200` | Simulated ms per real ms (one day ≈ 12 s) |

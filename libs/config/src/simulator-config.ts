@@ -7,6 +7,8 @@ import { envFilePaths } from './env-files';
 export interface SimulatorConfig {
   SIM_TARGET_URL: string;
   SIM_SEED: number;
+  /** First day of sales, YYYY-MM-DD in the property's zone. */
+  SIM_START_DATE: string;
   SIM_DAYS: number;
   SIM_BOOKINGS_PER_DAY: number;
   SIM_SPEED: number;
@@ -27,6 +29,8 @@ export interface SimulatorConfig {
 const DEFAULTS: SimulatorConfig = {
   SIM_TARGET_URL: 'http://localhost:3000',
   SIM_SEED: 42,
+  // Fixed so a run with the same seed sends the same messages (measurements, tests).
+  SIM_START_DATE: '2026-12-07',
   SIM_DAYS: 14,
   SIM_BOOKINGS_PER_DAY: 40,
   SIM_SPEED: 7200,
@@ -47,6 +51,7 @@ export function validateSimulatorConfig(raw: Record<string, unknown>): Simulator
     name: Exclude<
       keyof SimulatorConfig,
       | 'SIM_TARGET_URL'
+      | 'SIM_START_DATE'
       | 'SIM_SYNC'
       | 'SIM_MODE_B_KEEP_FREE'
       | 'SIM_PUSH_FAIL_CHANNEL'
@@ -83,6 +88,20 @@ export function validateSimulatorConfig(raw: Record<string, unknown>): Simulator
     }
   }
 
+  let startDate = DEFAULTS.SIM_START_DATE;
+  if (given('SIM_START_DATE')) {
+    startDate = String(raw.SIM_START_DATE);
+    const parsed = new Date(`${startDate}T00:00:00Z`);
+    // The round trip rejects dates that do not exist, such as 2026-02-30.
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(startDate) ||
+      Number.isNaN(parsed.getTime()) ||
+      parsed.toISOString().slice(0, 10) !== startDate
+    ) {
+      problems.push('SIM_START_DATE must be a date (YYYY-MM-DD)');
+    }
+  }
+
   let sync = DEFAULTS.SIM_SYNC;
   if (given('SIM_SYNC')) {
     const value = String(raw.SIM_SYNC);
@@ -96,6 +115,7 @@ export function validateSimulatorConfig(raw: Record<string, unknown>): Simulator
   const config: SimulatorConfig = {
     SIM_TARGET_URL: url.replace(/\/+$/, ''),
     SIM_SEED: positiveInt('SIM_SEED'),
+    SIM_START_DATE: startDate,
     SIM_DAYS: positiveInt('SIM_DAYS'),
     SIM_BOOKINGS_PER_DAY: positiveInt('SIM_BOOKINGS_PER_DAY'),
     SIM_SPEED: positiveInt('SIM_SPEED'),
@@ -129,6 +149,10 @@ export class SimulatorConfigService {
 
   get seed(): number {
     return this.config.get('SIM_SEED', { infer: true });
+  }
+
+  get startDate(): string {
+    return this.config.get('SIM_START_DATE', { infer: true });
   }
 
   get days(): number {

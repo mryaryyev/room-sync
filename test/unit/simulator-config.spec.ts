@@ -5,6 +5,7 @@ describe('validateSimulatorConfig', () => {
     expect(validateSimulatorConfig({})).toEqual({
       SIM_TARGET_URL: 'http://localhost:3000',
       SIM_SEED: 42,
+      SIM_START_DATE: '2026-12-07',
       SIM_DAYS: 14,
       SIM_BOOKINGS_PER_DAY: 40,
       SIM_SPEED: 7200,
@@ -15,6 +16,17 @@ describe('validateSimulatorConfig', () => {
       SIM_PROBE_FAIL_CHANNEL: '',
       SIM_DROP_EVENTS_CHANNEL: '',
     });
+  });
+
+  it('SIM_START_DATE is a real calendar date', () => {
+    expect(validateSimulatorConfig({ SIM_START_DATE: '2026-12-03' }).SIM_START_DATE).toBe(
+      '2026-12-03',
+    );
+    for (const bad of ['2026-02-30', '2026-12-3', 'yesterday']) {
+      expect(() => validateSimulatorConfig({ SIM_START_DATE: bad })).toThrow(
+        'SIM_START_DATE must be a date (YYYY-MM-DD)',
+      );
+    }
   });
 
   it('SIM_MODE_B_KEEP_FREE is 0 or more', () => {

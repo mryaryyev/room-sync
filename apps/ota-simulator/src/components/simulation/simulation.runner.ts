@@ -22,13 +22,14 @@ export class SimulationRunner {
     const scenario = {
       ...DEFAULT_SCENARIO,
       seed: this.config.seed,
+      startDate: this.config.startDate,
       days: this.config.days,
       bookingsPerDay: this.config.bookingsPerDay,
       speed: this.config.speed,
     };
     const plan = this.simulation.plan(scenario);
     this.logger.log(
-      `seed ${scenario.seed}: ${plan.length} messages over ${scenario.days} days, ` +
+      `seed ${scenario.seed}: ${plan.length} messages over ${scenario.days} days from ${scenario.startDate}, ` +
         `about ${this.simulation.durationSeconds(plan, scenario.speed)} s → ${this.config.targetUrl}`,
     );
     this.views.reset(scenario.seed);
