@@ -68,6 +68,11 @@ export interface SendOptions {
    * shows this many rooms or fewer free. Default 0 (stop only when full).
    */
   modeBKeepFree?: number;
+  /**
+   * Where in the plan the replay starts, in wall-clock ms (a resumed run). Messages are timed
+   * as if the run had started this long ago. Default 0.
+   */
+  startOffsetMs?: number;
 }
 
 export type SendOutcome = IntakeResult | 'ERROR' | 'SKIPPED';

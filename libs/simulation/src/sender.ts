@@ -34,7 +34,7 @@ export async function sendAll(plan: PlannedEvent[], opts: SendOptions): Promise<
   const refused = new Set<string>();
   const maxRetries = opts.maxRetries ?? 3;
   const retryDelayMs = opts.retryDelayMs ?? 500;
-  const started = Date.now();
+  const started = Date.now() - (opts.startOffsetMs ?? 0);
   const until = (wallMs: number) => sleep(Math.max(0, wallMs - (Date.now() - started)));
 
   const deliver = async (p: PlannedEvent): Promise<void> => {
