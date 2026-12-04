@@ -5,6 +5,7 @@ import {
   DEFAULT_SCENARIO,
   SendReport,
   SimulationService,
+  dayStartOf,
   elapsedSinceStart,
   remainingPlan,
 } from '@app/simulation';
@@ -35,13 +36,18 @@ export class SimulationRunner {
     // Resume: continue the same plan from where the clock is now, one day at a time. The run ends
     // after that day and the container restarts it (restart: unless-stopped), so it resumes again.
     const resume = this.config.resume;
+    // The day's messages already past are sent at once (the dashboard shows the whole day),
+    // then the rest at their own moment, up to 24 h from now.
     const startOffsetMs = resume ? elapsedSinceStart(scenario.startDate, Date.now()) : 0;
+    const from = dayStartOf(startOffsetMs, scenario.speed);
     const plan = resume
-      ? remainingPlan(fullPlan, scenario.speed, startOffsetMs, RESUME_HORIZON_MS)
+      ? remainingPlan(fullPlan, scenario.speed, from, startOffsetMs - from + RESUME_HORIZON_MS)
       : fullPlan;
     if (resume) {
+      const caughtUp = plan.filter((p) => p.at / scenario.speed < startOffsetMs).length;
       this.logger.log(
-        `resuming ${Math.round(startOffsetMs / 1000)} s into the plan: ${plan.length} messages in the next 24 h`,
+        `resuming ${Math.round(startOffsetMs / 1000)} s into the plan: ${caughtUp} messages of today at once, ` +
+          `${plan.length - caughtUp} in the next 24 h`,
       );
     }
     this.logger.log(

@@ -6,6 +6,7 @@ import {
   PlannedEvent,
   arrivalTime,
   creationTime,
+  dayStartOf,
   elapsedSinceStart,
   remainingPlan,
   sendAll,
@@ -110,6 +111,15 @@ describe('OTA simulator: clock', () => {
     expect(ids(remainingPlan(plan, 2, 4_000))).toEqual(['a-3']);
     // A horizon cuts what lies further ahead; the next run picks it up.
     expect(ids(remainingPlan(plan, 1, 0, 6_000))).toEqual(['a-1', 'a-2']);
+  });
+
+  it('a resumed run starts at the beginning of the current plan day', () => {
+    const HOUR = 3_600_000;
+    expect(dayStartOf(10.5 * HOUR, 1)).toBe(0);
+    expect(dayStartOf(30 * HOUR, 1)).toBe(24 * HOUR);
+    // At speed 2 a plan day lasts 12 real hours.
+    expect(dayStartOf(30 * HOUR, 2)).toBe(24 * HOUR);
+    expect(dayStartOf(11 * HOUR, 2)).toBe(0);
   });
 });
 

@@ -1,5 +1,7 @@
 import { PlannedEvent } from './simulation.types';
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 /*
  * Two clocks: the scenario runs on simulated time (`at`), compressed by `speed`;
  * delays between a sale and its notification are real milliseconds and are NOT compressed.
@@ -24,6 +26,17 @@ export function arrivalTime(p: PlannedEvent, speed: number): number {
  */
 export function elapsedSinceStart(startDate: string, now: number): number {
   return Math.max(0, now - Date.parse(`${startDate}T00:00:00Z`));
+}
+
+/**
+ * Wall-clock ms from the run's start to the beginning of the plan day `elapsedMs` falls in.
+ * A resumed run starts there: the day's messages already past go out at once, so the dashboard
+ * shows the whole day so far instead of only what is sold after the restart. Messages sent
+ * before a restart are sent again; the API answers them as duplicates.
+ */
+export function dayStartOf(elapsedMs: number, speed: number): number {
+  const day = DAY_MS / speed;
+  return Math.floor(elapsedMs / day) * day;
 }
 
 /**
