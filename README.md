@@ -2,7 +2,80 @@
 
 Time-range room inventory for small hotels and motels that sell the same room by the hour and overnight, with bookings coming in from several sales channels.
 
-Status: time-range inventory, a seeded sales-channel simulator, and booking intake (idempotent, ordered per property). Channel sync is added step by step.
+**Live demo: [room-sync.rovshen.dev](https://room-sync.rovshen.dev)**: the front desk dashboard ([room-sync-next](https://github.com/mryaryyev/room-sync-next)) on this API, with three simulated sales channels selling in real time. Read-only.
+
+## The problem
+
+A motel sells the same room twice a day: a 4-hour stay in the afternoon, then overnight in the evening, with a cleaning break in between. It lists its rooms on several booking sites at once. Some sites ask before selling; others sell first and tell the motel seconds later. When two sites sell the last room of a type within those seconds, a guest arrives with a confirmation and there is no room. Day-based inventory cannot even describe the case: the room is free at 14:00 and taken at 20:00.
+
+## What it does
+
+- **Time-range inventory.** A room is held for a time range that includes the cleaning buffer; a PostgreSQL `EXCLUDE` constraint makes a double hold impossible, also under concurrent writes. [More](#inventory-model)
+- **Safe intake.** Channel events go into an inbox with a unique key and are processed one at a time per property, so retries, duplicates and out-of-order versions never apply twice. [More](#booking-intake)
+- **Reassignment.** A confirmed sale whose type is full gets a room one type up at the same price; only when none is free does it become an open conflict. [More](#room-assignment-and-conflicts)
+- **Channel sync.** Every change writes inventory updates to an outbox in the same transaction and delivers them with retries, so the other sites stop selling a full type. [More](#inventory-updates-to-channels)
+- **Channel health.** The worker probes each channel and compares its recent bookings with what arrived, so a connection that breaks silently raises an alert. [More](#channel-health)
+- **Live dashboard.** GraphQL queries and a subscription; the screen redraws on every change. [More](#dashboard-reads)
+- **AI tools with a person in the loop.** An MCP server exposes the same services; a write (blocking a room) shows a preview and waits for the person to confirm. [More](#room-blocks-and-ai-tools-mcp)
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph CH [Booking sites]
+        direction TB
+        SA[Site A<br/>asks before selling]
+        SB[Sites B1, B2<br/>sell first, tell later]
+        SA ~~~ SB
+    end
+    API[API<br/>REST · GraphQL · MCP]
+    RD[(Redis<br/>queue · signal)]
+    WK[Worker<br/>one event at a time]
+    PG[(PostgreSQL<br/>rooms · holds · outbox)]
+    DB[Front desk<br/>dashboard]
+    AI[AI assistant]
+
+    CH ==>|booking events| API
+    API -->|queue| RD
+    RD --> WK
+    WK -->|hold + outbox,<br/>one transaction| PG
+    WK ==>|free rooms per type| CH
+    API -->|live updates| DB
+    API <-->|MCP tools| AI
+
+    classDef ch fill:#fff4e5,stroke:#e8a33d,color:#5c3b00
+    classDef app fill:#e8f0fe,stroke:#4a7bd0,color:#16325c
+    classDef store fill:#eef7ee,stroke:#5a9a5a,color:#1f4d1f
+    classDef people fill:#f3eefc,stroke:#8a6cc9,color:#3b2766
+    class SA,SB ch
+    style CH fill:#fffaf2,stroke:#e8c690
+    class API,WK app
+    class PG,RD store
+    class DB,AI people
+```
+
+The API and the worker are separate processes from one codebase; the CLI (migrations, seed) and the channel simulator are two more apps in the same repo.
+
+## Results
+
+Measured with `npm run measure` on simulated traffic: 30 rooms, 3 channels, 5 seeds. Full tables: [docs/measurements.md](docs/measurements.md).
+
+| What | Result |
+|---|---|
+| Overbooking, busy, demand heavy on Standard rooms: no reassignment → reassignment → also keep the last room | 9.8% → 1.7% → 0.9% of sold bookings |
+| Overbooking, busy, even demand: no reassignment → reassignment | 5.0% → 1.8% |
+| A day replayed in 60 s instead of 6 s (closer to a real day), channel sync off → on | 1.2% → 0.0% |
+| Event received → inventory update delivered to the channels (one local run) | p95 about 50 ms |
+
+The overbooking left at compressed speed comes from the channels' own delays (selling first and notifying up to 5 s later, applying updates up to 3 s later), not from the time this system needs.
+
+## Limits
+
+- The traffic is simulated. There is no connection to a real booking site; the channel API (events, inventory updates, booking list) is this project's own.
+- Measured with one property. Each property has its own queue, so properties do not wait for each other, but many at once were not measured.
+- MCP sessions are kept in memory, so more than one API process needs sticky sessions.
+- A booking the health check finds missing is reported, not pulled in.
+- The live demo is read-only: no write token is configured there, so blocking a room works only in a local run.
 
 ## Layout
 
@@ -121,6 +194,30 @@ EXCLUDE USING gist (room_id WITH =, occupied WITH &&) WHERE (active)
 Local times are converted to instants in PostgreSQL with the property's time zone. Cancelled holds stay as inactive rows for history. A hold first locks the room row (`FOR UPDATE`) so concurrent holds on one room queue instead of deadlocking in the exclusion index.
 
 ## Booking intake
+
+What happens to one booking:
+
+```mermaid
+flowchart TD
+    E([Booking event arrives]) --> I{Seen before?}
+    I -->|yes| DUP[Same answer as before<br/>nothing changes]
+    I -->|no| F{Room of the sold type<br/>free for that time?}
+    F -->|yes| H[Hold the room]
+    F -->|no · site asks first| REJ[REJECTED<br/>the site does not sell]
+    F -->|no · guest already confirmed| U{Room one type up free?}
+    U -->|yes| UP[Upgrade at the same price]
+    U -->|no| CON[Open conflict<br/>alert the front desk]
+    H --> O[Tell every site<br/>how many rooms are left]
+    UP --> O
+
+    classDef ok fill:#eef7ee,stroke:#5a9a5a,color:#1f4d1f
+    classDef warn fill:#fff4e5,stroke:#e8a33d,color:#5c3b00
+    classDef bad fill:#fdecea,stroke:#d0554a,color:#6b1a14
+    classDef neutral fill:#f4f4f4,stroke:#999,color:#333
+    class H,UP,O ok
+    class REJ,DUP neutral
+    class CON bad
+```
 
 Channels post their booking events to `POST /channels/:code/events`. Each event carries the booking's full state and a version that grows with every change.
 
