@@ -274,6 +274,34 @@ The default scenario is 676 messages over 14 days and takes about 3 minutes.
 
 `npm run measure` replays the same simulated traffic against three strategies: no reassignment (`UPGRADE_STEPS=0`), reassignment (`UPGRADE_STEPS=1`) and reassignment with last room protection. Each run starts the built API and worker as separate processes with the strategy's settings, so the measured system is the one that ships. It also compares channel sync on and off at two replay speeds. Results: [docs/measurements.md](docs/measurements.md). The traffic is simulated and deliberately busy; the differences between strategies matter more than the absolute rates.
 
+## Deploy
+
+The public demo runs on one small server with Docker and nginx: `compose.prod.yml` starts PostgreSQL, Redis, the API, the worker, the simulator and the dashboard, which is built from `../room-sync-next`. Only the API and the dashboard listen, on `127.0.0.1`; nginx is the public entry and certbot adds HTTPS.
+
+First time, on the server:
+
+```bash
+git clone https://github.com/mryaryyev/room-sync.git
+git clone https://github.com/mryaryyev/room-sync-next.git
+cd room-sync
+cp .env.production.example .env.production   # fill in; see the comments in the file
+./deploy.sh
+sudo cp deploy/nginx/room-sync.conf /etc/nginx/sites-available/room-sync
+sudo ln -s /etc/nginx/sites-available/room-sync /etc/nginx/sites-enabled/room-sync
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d room-sync.rovshen.dev
+```
+
+After that, `./deploy.sh` deploys `main`. It stops on any other branch or on local changes, pulls both repos, builds the two images one after the other (building both at once needs more memory than a 2 GB server has free), restarts what changed and removes the old images.
+
+Nightly backup, kept for 7 days in `~/backups/room-sync` (`mkdir -p ~/backups/room-sync`, then `crontab -e`):
+
+```
+15 3 * * * ~/room-sync/deploy/backup.sh >> ~/backups/room-sync.log 2>&1
+```
+
+Restore: `gunzip -c <file> | docker compose -f compose.prod.yml --env-file .env.production exec -T postgres psql -U room_sync -d room_sync` into an empty database.
+
 ## Notes
 
 `package.json` pins patched versions of `ws` and `@graphql-tools/utils` through `overrides`, because `@nestjs/graphql` 13 still depends on vulnerable versions. Remove them when upgrading to a version that ships the fixes.
