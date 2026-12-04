@@ -121,8 +121,10 @@ services:
     mem_limit: 192m
     ports:
       - '127.0.0.1:3001:3001'
+    # The page reads from the API on its first request; start it once the API answers.
     depends_on:
-      - api
+      api:
+        condition: service_healthy
 
 volumes:
   pgdata:
