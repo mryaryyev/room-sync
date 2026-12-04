@@ -10,6 +10,7 @@ describe('validateSimulatorConfig', () => {
       SIM_BOOKINGS_PER_DAY: 40,
       SIM_SPEED: 7200,
       SIM_SYNC: 'on',
+      SIM_RESUME: 'off',
       SIM_PUSH_PORT: 4100,
       SIM_MODE_B_KEEP_FREE: 0,
       SIM_PUSH_FAIL_CHANNEL: '',
@@ -36,9 +37,11 @@ describe('validateSimulatorConfig', () => {
     );
   });
 
-  it('SIM_SYNC is on or off; SIM_PUSH_PORT is a port', () => {
+  it('SIM_SYNC and SIM_RESUME are on or off; SIM_PUSH_PORT is a port', () => {
     expect(validateSimulatorConfig({ SIM_SYNC: 'off' }).SIM_SYNC).toBe('off');
     expect(() => validateSimulatorConfig({ SIM_SYNC: 'yes' })).toThrow(ConfigValidationError);
+    expect(validateSimulatorConfig({ SIM_RESUME: 'on' }).SIM_RESUME).toBe('on');
+    expect(() => validateSimulatorConfig({ SIM_RESUME: 'yes' })).toThrow(ConfigValidationError);
     expect(() => validateSimulatorConfig({ SIM_PUSH_PORT: '70000' })).toThrow(
       ConfigValidationError,
     );

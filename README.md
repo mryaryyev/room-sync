@@ -85,6 +85,7 @@ The simulator needs no database. Its settings, all optional:
 | `SIM_BOOKINGS_PER_DAY` | `40` | New bookings per day |
 | `SIM_SPEED` | `7200` | Simulated ms per real ms (one day ≈ 12 s) |
 | `SIM_SYNC` | `on` | `off`: channels ignore inventory updates (baseline for measuring) |
+| `SIM_RESUME` | `off` | `on`: the plan is anchored to 00:00 UTC of `SIM_START_DATE`, so a restart continues from now instead of replaying from the first message (the long-running demo) |
 | `SIM_PUSH_PORT` | `4100` | Port where the channels receive inventory updates |
 | `SIM_PUSH_FAIL_CHANNEL` | – | A channel code whose inventory endpoint answers 500 (a broken connection) |
 | `SIM_PROBE_FAIL_CHANNEL` | – | A channel code whose booking list answers 500 (an unreachable channel) |

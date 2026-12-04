@@ -14,6 +14,11 @@ export interface SimulatorConfig {
   SIM_SPEED: number;
   /** on: channels receive inventory updates and stop selling closed types. off: no sync. */
   SIM_SYNC: 'on' | 'off';
+  /**
+   * on: the plan is anchored to SIM_START_DATE and a restart continues from now, skipping what
+   * was already sent (a long-running demo). off: every run starts the plan from its beginning.
+   */
+  SIM_RESUME: 'on' | 'off';
   /** Port where the simulated channels receive inventory updates. */
   SIM_PUSH_PORT: number;
   /** Last room protection: mode B channels stop selling a type at this many free rooms (0 = off). */
@@ -35,6 +40,7 @@ const DEFAULTS: SimulatorConfig = {
   SIM_BOOKINGS_PER_DAY: 40,
   SIM_SPEED: 7200,
   SIM_SYNC: 'on',
+  SIM_RESUME: 'off',
   SIM_PUSH_PORT: 4100,
   SIM_MODE_B_KEEP_FREE: 0,
   SIM_PUSH_FAIL_CHANNEL: '',
@@ -53,6 +59,7 @@ export function validateSimulatorConfig(raw: Record<string, unknown>): Simulator
       | 'SIM_TARGET_URL'
       | 'SIM_START_DATE'
       | 'SIM_SYNC'
+      | 'SIM_RESUME'
       | 'SIM_MODE_B_KEEP_FREE'
       | 'SIM_PUSH_FAIL_CHANNEL'
       | 'SIM_PROBE_FAIL_CHANNEL'
@@ -112,6 +119,16 @@ export function validateSimulatorConfig(raw: Record<string, unknown>): Simulator
     }
   }
 
+  let resume = DEFAULTS.SIM_RESUME;
+  if (given('SIM_RESUME')) {
+    const value = String(raw.SIM_RESUME);
+    if (value === 'on' || value === 'off') {
+      resume = value;
+    } else {
+      problems.push('SIM_RESUME must be on or off');
+    }
+  }
+
   const config: SimulatorConfig = {
     SIM_TARGET_URL: url.replace(/\/+$/, ''),
     SIM_SEED: positiveInt('SIM_SEED'),
@@ -120,6 +137,7 @@ export function validateSimulatorConfig(raw: Record<string, unknown>): Simulator
     SIM_BOOKINGS_PER_DAY: positiveInt('SIM_BOOKINGS_PER_DAY'),
     SIM_SPEED: positiveInt('SIM_SPEED'),
     SIM_SYNC: sync,
+    SIM_RESUME: resume,
     SIM_PUSH_PORT: positiveInt('SIM_PUSH_PORT'),
     SIM_MODE_B_KEEP_FREE: nonNegativeInt('SIM_MODE_B_KEEP_FREE'),
     SIM_PUSH_FAIL_CHANNEL: given('SIM_PUSH_FAIL_CHANNEL') ? String(raw.SIM_PUSH_FAIL_CHANNEL) : '',
@@ -169,6 +187,10 @@ export class SimulatorConfigService {
 
   get sync(): boolean {
     return this.config.get('SIM_SYNC', { infer: true }) === 'on';
+  }
+
+  get resume(): boolean {
+    return this.config.get('SIM_RESUME', { infer: true }) === 'on';
   }
 
   get pushPort(): number {

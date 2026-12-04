@@ -1,7 +1,15 @@
 import { AddressInfo } from 'node:net';
 import { Server, createServer } from 'node:http';
 import { BookingProduct, ChannelEvent, ChannelEventType, ChannelMode } from '@app/contracts';
-import { ChannelView, PlannedEvent, arrivalTime, creationTime, sendAll } from '@app/simulation';
+import {
+  ChannelView,
+  PlannedEvent,
+  arrivalTime,
+  creationTime,
+  elapsedSinceStart,
+  remainingPlan,
+  sendAll,
+} from '@app/simulation';
 
 interface FakeApi {
   server: Server;
@@ -82,6 +90,27 @@ describe('OTA simulator: clock', () => {
     expect(creationTime(p, 7200)).toBe(100);
     expect(arrivalTime(p, 7200)).toBe(400); // not 100 + 300 / 7200
   });
+
+  it('a resumed run measures from 00:00 UTC of the first day, never negative', () => {
+    const HOUR = 3_600_000;
+    expect(elapsedSinceStart('2026-12-04', Date.parse('2026-12-04T10:30:00Z'))).toBe(10.5 * HOUR);
+    expect(elapsedSinceStart('2026-12-04', Date.parse('2026-12-03T23:00:00Z'))).toBe(0);
+  });
+
+  it('a resumed run keeps only the messages the channels have not created yet', () => {
+    const plan = [
+      ev('ota-a', ChannelMode.A, 'a-1', 1, ChannelEventType.BOOK, 1_000),
+      ev('ota-a', ChannelMode.A, 'a-2', 1, ChannelEventType.BOOK, 5_000),
+      ev('ota-a', ChannelMode.A, 'a-3', 1, ChannelEventType.BOOK, 9_000),
+    ];
+    const ids = (left: PlannedEvent[]) => left.map((p) => p.event.externalId);
+    expect(ids(remainingPlan(plan, 1, 5_000))).toEqual(['a-2', 'a-3']);
+    expect(ids(remainingPlan(plan, 1, 0))).toEqual(['a-1', 'a-2', 'a-3']);
+    // At speed 2 the 9 s message is created 4.5 s into the run.
+    expect(ids(remainingPlan(plan, 2, 4_000))).toEqual(['a-3']);
+    // A horizon cuts what lies further ahead; the next run picks it up.
+    expect(ids(remainingPlan(plan, 1, 0, 6_000))).toEqual(['a-1', 'a-2']);
+  });
 });
 
 describe('OTA simulator: sender', () => {
@@ -101,6 +130,21 @@ describe('OTA simulator: sender', () => {
       expect(report.sold).toBe(2); // a-2 (accepted) + b-1 (mode B)
       expect(report.byResult).toMatchObject({ ACCEPTED: 2, REJECTED: 1, SKIPPED: 1, ERROR: 0 });
       expect(api.received.some((r) => r.line.includes('a-1 v2'))).toBe(false);
+    } finally {
+      api.server.close();
+    }
+  });
+
+  it('a resumed run times messages from its offset, not from the process start', async () => {
+    const api = await fakeApi(false);
+    try {
+      // Planned 2 s into the run; the run resumes 1.9 s in, so it is sent about 100 ms from now.
+      const plan = [ev('ota-a', ChannelMode.A, 'a-2', 1, ChannelEventType.BOOK, 2_000)];
+      api.started = Date.now();
+      await sendAll(plan, { baseUrl: api.url, speed: 1, startOffsetMs: 1_900 });
+
+      expect(api.received).toHaveLength(1);
+      expect(api.received[0].atMs).toBeLessThan(1_000);
     } finally {
       api.server.close();
     }
